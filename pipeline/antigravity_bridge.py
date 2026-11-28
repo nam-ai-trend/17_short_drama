@@ -1316,6 +1316,11 @@ def process_bible_and_breakdown_request(
         log(f"🎬 [Antigravity Bridge] 2/2단계: {duration_label} 에피소드 브레이크다운(5~15초 컷 분할) 생성 중...")
         ep_dir = ensure_dir(proj_dir / "episodes" / episode_id)
         brief = breakdown_brief(proj_dir)
+        from pipeline.providers import resolve_provider
+        if resolve_provider(project_dir=proj_dir) == "flow":
+            from pipeline.providers.flow_prompt_builder import build_flow_breakdown_director_brief
+            brief = f"{brief}\n{build_flow_breakdown_director_brief()}".strip()
+            log("🎬 [Flow Director] Google Flow 고밀도 모션·일관성 규칙을 브레이크다운 프롬프트에 자동 주입했습니다.")
         breakdown_prompt = build_breakdown_cli_prompt(
             episode_id=episode_id,
             screenplay_text=script_text,
@@ -1389,11 +1394,17 @@ def process_breakdown_feedback_request(
         target_duration = load_target_duration(proj_dir)
 
         log(f"🔄 [Antigravity Bridge] 브레이크다운 피드백 반영 재생성 중: {feedback[:60]}")
+        fb_brief = breakdown_brief(proj_dir)
+        from pipeline.providers import resolve_provider
+        if resolve_provider(project_dir=proj_dir) == "flow":
+            from pipeline.providers.flow_prompt_builder import build_flow_breakdown_director_brief
+            fb_brief = f"{fb_brief}\n{build_flow_breakdown_director_brief()}".strip()
+            log("🎬 [Flow Director] Google Flow 고밀도 모션·일관성 규칙을 피드백 재생성에 자동 주입했습니다.")
         prompt = build_breakdown_cli_prompt(
             episode_id=episode_id,
             screenplay_text=screenplay_text,
             bible_data=bible_data,
-            brief=breakdown_brief(proj_dir),
+            brief=fb_brief,
             target_duration=target_duration,
             feedback=feedback,
             existing_breakdown=existing_bd,

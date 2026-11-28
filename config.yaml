@@ -1,6 +1,17 @@
 project:
   name: "Short Drama Higgsfield Pipeline"
-  version: "1.1.0"
+  version: "1.2.0"
+
+provider: "higgsfield"            # 기본 생성 엔진: "higgsfield" | "flow"
+
+flow:
+  profile: ""                     # 비워두면 `flow auth list`의 기본 프로필 사용
+  video_model: "flow:omni-1.2-flash"
+  image_model: "flow:nano-2.1"
+  resolution: "720p"              # Omni 1.2 Flash: 360p 또는 720p
+  upscale_master_2k: false        # 필요 시에만 캐릭터/다중 마스터 시트 2K 업스케일
+  remove_watermark: true          # Flow 선택 시 cut-mark 워터마크 자동 제거 기본 ON
+  jitter_seconds: 2.5             # 연속 요청 간 anti-bot 대기(초)
 
 video:
   model: "seedance_2_0_mini"      # Seedance 2.0 Mini Image-to-Video (4~15초 정수, 기본값)

@@ -20,6 +20,7 @@ def main():
     parser.add_argument("--episode", "-e", default="EP001", help="Target episode id (default: EP001)")
     parser.add_argument("--dry-run", action="store_true", help="Simulate video generation without spending credits")
     parser.add_argument("--confirm-credits", action="store_true", help="Pre-confirm credit spend for Stage 5")
+    parser.add_argument("--provider", choices=["higgsfield", "flow"], default=None, help="Generation provider (higgsfield or flow)")
     args = parser.parse_args()
 
     config = load_config()
@@ -29,6 +30,24 @@ def main():
     if not project_dir.exists():
         print(f"❌ Error: Project directory does not exist: {project_dir}")
         sys.exit(1)
+
+    if args.provider == "flow" and args.stage in ["2", "4", "5"]:
+        from pipeline.providers import load_provider_settings, DEFAULT_FLOW_IMAGE, DEFAULT_FLOW_VIDEO
+        from pipeline.providers.flow_pipeline import run_flow_stage2_assets, run_flow_stage4_keyframes, run_flow_stage5_takes
+        settings = load_provider_settings(project_dir)
+        f_img = settings.get("image_model") if str(settings.get("image_model", "")).startswith("flow:") else DEFAULT_FLOW_IMAGE
+        f_vid = settings.get("video_model") if str(settings.get("video_model", "")).startswith("flow:") else DEFAULT_FLOW_VIDEO
+        print(f"\n🎬 [Google Flow Pipeline] Project: {args.project} | Stage: {args.stage} | Video={f_vid} | Image={f_img}")
+        if args.dry_run:
+            print("🟡 [DRY-RUN] Flow CLI 실행 없이 설정만 검증합니다.")
+            sys.exit(0)
+        if args.stage == "2":
+            run_flow_stage2_assets(project_dir, args.project, image_model=f_img, log_fn=print)
+        elif args.stage == "4":
+            run_flow_stage4_keyframes(project_dir, args.project, args.episode, image_model=f_img, video_model=f_vid, log_fn=print)
+        elif args.stage == "5":
+            run_flow_stage5_takes(project_dir, args.project, args.episode, video_model=f_vid, image_model=f_img, log_fn=print)
+        sys.exit(0)
 
     print(f"\n🎬 [Short Drama Pipeline] Project: {args.project} | Target Episode: {args.episode}")
     print(f"⚙️ Config: Model={config['video']['model']} | Ratio={config['video']['aspect_ratio']} | Resolution={config['video']['resolution']}")

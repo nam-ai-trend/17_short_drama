@@ -512,26 +512,54 @@
     </div>
   </div>
 
-  <!-- Global Model Curation Bar -->
-  <div style="background: var(--surface); padding: 8px 24px; border-bottom: 1px solid var(--border-subtle); display: flex; align-items: center; justify-content: space-between;">
-    <div style="display: flex; align-items: center; gap: 20px;">
-      <div style="display: flex; align-items: center; gap: 8px;">
-        <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">비디오 모델:</span>
-        <select id="globalVideoModel" class="select-input" style="padding: 4px 8px; font-size: 12px;">
-          <!-- Loaded via /api/models -->
-        </select>
+  <!-- Global Model Curation Bar (Dual-Engine: Higgsfield | Google Flow) -->
+  <div style="background: var(--surface); padding: 8px 24px; border-bottom: 1px solid var(--border-subtle); display: flex; flex-direction: column; gap: 6px;">
+    <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;">
+      <div style="display: flex; align-items: center; gap: 16px; flex-wrap: wrap;">
+        <div style="display: inline-flex; align-items: center; background: var(--bg-subtle, #f1f3f4); border: 1px solid var(--border-subtle); border-radius: 6px; padding: 2px; gap: 2px;">
+          <button id="btnProviderHiggsfield" type="button" onclick="switchProviderEngine('higgsfield')" style="border: none; border-radius: 4px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; background: var(--google-blue); color: #fff;">Higgsfield</button>
+          <button id="btnProviderFlow" type="button" onclick="switchProviderEngine('flow')" style="border: none; border-radius: 4px; padding: 4px 10px; font-size: 12px; font-weight: 600; cursor: pointer; background: transparent; color: var(--text-secondary);">Google Flow</button>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">비디오 모델:</span>
+          <select id="globalVideoModel" class="select-input" onchange="onGlobalModelChange('video')" style="padding: 4px 8px; font-size: 12px;">
+            <!-- Loaded via /api/models -->
+          </select>
+        </div>
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">이미지 모델:</span>
+          <select id="globalImageModel" class="select-input" onchange="onGlobalModelChange('image')" style="padding: 4px 8px; font-size: 12px;">
+            <!-- Loaded via /api/models -->
+          </select>
+        </div>
       </div>
-      <div style="display: flex; align-items: center; gap: 8px;">
-        <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">이미지 모델:</span>
-        <select id="globalImageModel" class="select-input" style="padding: 4px 8px; font-size: 12px;">
-          <!-- Loaded via /api/models -->
-        </select>
+      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+        <button id="btnCheckHiggsfield" type="button" class="btn btn-secondary" onclick="checkCliConnection('higgsfield')" style="padding: 3px 9px; font-size: 11px;">🔌 힉스필드 연결 확인</button>
+        <button id="btnCheckFlow" type="button" class="btn btn-secondary" onclick="checkCliConnection('flow')" style="padding: 3px 9px; font-size: 11px;">🔌 플로우 연결 확인</button>
+        <span id="cliConnectionBadge" style="font-size: 11px; font-weight: 600; color: var(--text-secondary);"></span>
+        <span id="creditEstimatePill" style="font-size: 12px; font-weight: 600; color: var(--google-blue); background: var(--google-blue-light); padding: 3px 8px; border-radius: 4px;">
+          예상 비용: 힉스필드에서 확인 필요
+        </span>
       </div>
     </div>
-    <div style="display: flex; align-items: center; gap: 12px;">
-      <span id="creditEstimatePill" style="font-size: 12px; font-weight: 600; color: var(--google-blue); background: var(--google-blue-light); padding: 3px 8px; border-radius: 4px;">
-        예상 비용: 힉스필드에서 확인 필요
-      </span>
+    <!-- Flow-Only Control Strip (Hidden in Higgsfield mode) -->
+    <div id="flowControlsBar" style="display: none; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding-top: 6px; border-top: 1px dashed var(--border-subtle); font-size: 12px;">
+      <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+        <span id="flowAuthBadge" style="font-weight: 600; color: #137333;">● Flow 세션 확인 중...</span>
+        <label style="display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary);">
+          프로필:
+          <select id="flowProfileSelect" class="select-input" onchange="persistProviderSettings()" style="padding: 2px 6px; font-size: 12px;"></select>
+        </label>
+        <label style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text-secondary);">
+          <input type="checkbox" id="flowUpscale2k" onchange="persistProviderSettings()" />
+          마스터시트 2K 업스케일
+        </label>
+        <label style="display: inline-flex; align-items: center; gap: 5px; cursor: pointer; color: var(--text-secondary);">
+          <input type="checkbox" id="flowRemoveWatermark" checked onchange="persistProviderSettings()" />
+          워터마크 자동 제거 (cut-mark)
+        </label>
+      </div>
+      <span id="flowProjectBadge" style="font-size: 11px; color: var(--text-secondary);">Flow 분리 엔진 활성 · I2V + R2V(최대 7장) + 2단계 상태합성</span>
     </div>
   </div>
 
@@ -873,21 +901,258 @@
       startStatusPolling();
     });
 
+    let activeProvider = "higgsfield";
+    const lastProviderModels = {
+      higgsfield: { video: "seedance_2_0_mini", image: "nano_banana_2_1" },
+      flow: { video: "flow:omni-1.2-flash", image: "flow:nano-2.1" }
+    };
+
+    function isFlowModelId(id) {
+      return typeof id === "string" && id.startsWith("flow:");
+    }
+
+    function updateProviderBarUI() {
+      const btnHf = document.getElementById("btnProviderHiggsfield");
+      const btnFl = document.getElementById("btnProviderFlow");
+      const flowBar = document.getElementById("flowControlsBar");
+      const pill = document.getElementById("creditEstimatePill");
+      const isFlow = activeProvider === "flow";
+      if (btnHf && btnFl) {
+        btnHf.style.background = isFlow ? "transparent" : "var(--google-blue)";
+        btnHf.style.color = isFlow ? "var(--text-secondary)" : "#fff";
+        btnFl.style.background = isFlow ? "#137333" : "transparent";
+        btnFl.style.color = isFlow ? "#fff" : "var(--text-secondary)";
+      }
+      if (flowBar) flowBar.style.display = isFlow ? "flex" : "none";
+      if (pill) {
+        pill.innerText = isFlow ? "엔진: Google Flow CLI (분리 모드)" : "예상 비용: 힉스필드에서 확인 필요";
+        pill.style.color = isFlow ? "#137333" : "var(--google-blue)";
+        pill.style.background = isFlow ? "#e6f4ea" : "var(--google-blue-light)";
+      }
+    }
+
+    async function checkCliConnection(target) {
+      const isFlow = target === "flow";
+      const btn = document.getElementById(isFlow ? "btnCheckFlow" : "btnCheckHiggsfield");
+      const badge = document.getElementById("cliConnectionBadge");
+      const origText = btn ? btn.textContent : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = isFlow ? "플로우 확인 중..." : "힉스필드 확인 중...";
+      }
+      try {
+        const profile = document.getElementById("flowProfileSelect")?.value || "";
+        const url = isFlow
+          ? `/api/flow/status${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`
+          : "/api/higgsfield/status";
+        const res = await fetch(url);
+        const st = await res.json();
+        if (isFlow) {
+          if (st.connected) {
+            const ver = st.version ? ` · ${st.version}` : "";
+            const msg = `✅ 플로우 CLI 연결 정상 (${st.profile}${ver})`;
+            if (badge) { badge.textContent = `● 플로우 정상 (${st.profile})`; badge.style.color = "#137333"; }
+            showToast(msg, "success");
+            loadFlowStatus();
+          } else {
+            const msg = `❌ 플로우 CLI 연결 실패: ${st.detail || "flow auth login 필요"}`;
+            if (badge) { badge.textContent = "● 플로우 미연결"; badge.style.color = "#b3261e"; }
+            showToast(msg, "error");
+          }
+        } else {
+          if (st.connected) {
+            const cr = st.credits !== undefined && st.credits !== null ? `${st.credits} credits` : "";
+            const plan = st.plan ? `${st.plan}` : "";
+            const info = [st.email, plan, cr].filter(Boolean).join(" · ");
+            if (badge) { badge.textContent = `● 힉스필드 정상 (${cr || st.email})`; badge.style.color = "#137333"; }
+            showToast(`✅ 힉스필드 CLI 연결 정상 (${info})`, "success");
+          } else {
+            if (badge) { badge.textContent = "● 힉스필드 미연결"; badge.style.color = "#b3261e"; }
+            showToast(`❌ 힉스필드 CLI 연결 실패: ${st.detail || "higgsfield auth login 필요"}`, "error");
+          }
+        }
+      } catch (e) {
+        if (badge) { badge.textContent = "● 확인 오류"; badge.style.color = "#b3261e"; }
+        showToast(`CLI 연결 확인 중 오류: ${e.message}`, "error");
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = origText;
+        }
+      }
+    }
+
+    async function loadFlowStatus() {
+      try {
+        const res = await fetch("/api/flow/status");
+        const st = await res.json();
+        const badge = document.getElementById("flowAuthBadge");
+        const sel = document.getElementById("flowProfileSelect");
+        if (badge) {
+          badge.textContent = st.connected
+            ? `● Flow 세션 연결됨 (${st.profile})`
+            : `⚠️ Flow 로그인 필요 (flow auth login)`;
+          badge.style.color = st.connected ? "#137333" : "#b3261e";
+        }
+        if (sel && Array.isArray(st.profiles)) {
+          sel.innerHTML = st.profiles.map(p =>
+            `<option value="${p.name}">${p.name}${p.default ? ' (기본)' : ''}</option>`
+          ).join("") || `<option value="">기본 프로필</option>`;
+          const savedProfile = projectData?.provider_settings?.flow_profile || st.profile || "";
+          if (savedProfile) sel.value = savedProfile;
+        }
+      } catch (e) {
+        console.error("Failed to load Flow status:", e);
+      }
+    }
+
+    async function persistProviderSettings() {
+      if (!currentProject) return;
+      const vSel = document.getElementById("globalVideoModel");
+      const iSel = document.getElementById("globalImageModel");
+      const payload = {
+        project: currentProject,
+        provider: activeProvider,
+        video_model: vSel?.value,
+        image_model: iSel?.value,
+        flow_profile: document.getElementById("flowProfileSelect")?.value || "",
+        upscale_master_2k: !!document.getElementById("flowUpscale2k")?.checked,
+        remove_watermark: !!document.getElementById("flowRemoveWatermark")?.checked
+      };
+      try {
+        const res = await fetch("/api/provider_settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.success && projectData) {
+          projectData.provider_settings = data.provider_settings;
+        }
+      } catch (e) {
+        console.error("Failed to save provider settings:", e);
+      }
+    }
+
+    function switchProviderEngine(provider, opts = {}) {
+      const target = provider === "flow" ? "flow" : "higgsfield";
+      activeProvider = target;
+      const vSel = document.getElementById("globalVideoModel");
+      const iSel = document.getElementById("globalImageModel");
+      if (vSel) vSel.value = lastProviderModels[target].video;
+      if (iSel) iSel.value = lastProviderModels[target].image;
+      if (target === "flow") {
+        const wmEl = document.getElementById("flowRemoveWatermark");
+        if (wmEl) wmEl.checked = true;
+      }
+      updateProviderBarUI();
+      if (target === "flow") loadFlowStatus();
+      if (!opts.silent) {
+        showToast(
+          target === "flow"
+            ? "Google Flow 엔진으로 전환됨 (비디오·이미지 모델 모두 Flow로 자동 동기화)"
+            : "Higgsfield 엔진으로 전환됨 (비디오·이미지 모델 모두 Higgsfield로 자동 동기화)",
+          "info"
+        );
+        persistProviderSettings().then(() => {
+          renderKeyframesTab();
+          renderTakesTab();
+        });
+      }
+    }
+
+    function onGlobalModelChange(changedAxis) {
+      const vSel = document.getElementById("globalVideoModel");
+      const iSel = document.getElementById("globalImageModel");
+      if (!vSel || !iSel) return;
+      const chosenId = changedAxis === "video" ? vSel.value : iSel.value;
+      const targetProvider = isFlowModelId(chosenId) ? "flow" : "higgsfield";
+      lastProviderModels[targetProvider][changedAxis] = chosenId;
+
+      let synced = false;
+      if (changedAxis === "video") {
+        if (isFlowModelId(iSel.value) !== (targetProvider === "flow")) {
+          iSel.value = lastProviderModels[targetProvider].image;
+          synced = true;
+        }
+      } else {
+        if (isFlowModelId(vSel.value) !== (targetProvider === "flow")) {
+          vSel.value = lastProviderModels[targetProvider].video;
+          synced = true;
+        }
+      }
+      activeProvider = targetProvider;
+      if (targetProvider === "flow") {
+        const wmEl = document.getElementById("flowRemoveWatermark");
+        if (wmEl) wmEl.checked = true;
+      }
+      updateProviderBarUI();
+      if (targetProvider === "flow") loadFlowStatus();
+      if (synced) {
+        showToast(
+          targetProvider === "flow"
+            ? "Google Flow 모델 선택 → 나머지 모델도 Flow로 자동 동기화되었습니다."
+            : "Higgsfield 모델 선택 → 나머지 모델도 Higgsfield로 자동 동기화되었습니다.",
+          "info"
+        );
+      }
+      persistProviderSettings().then(() => {
+        renderKeyframesTab();
+        renderTakesTab();
+      });
+    }
+
+    function applyProjectProviderSettings(ps) {
+      if (!ps) return;
+      const vSel = document.getElementById("globalVideoModel");
+      const iSel = document.getElementById("globalImageModel");
+      const target = ps.provider === "flow" ? "flow" : "higgsfield";
+      activeProvider = target;
+      if (ps.video_model) lastProviderModels[target].video = ps.video_model;
+      if (ps.image_model) lastProviderModels[target].image = ps.image_model;
+      if (vSel && ps.video_model) vSel.value = ps.video_model;
+      if (iSel && ps.image_model) iSel.value = ps.image_model;
+      const upEl = document.getElementById("flowUpscale2k");
+      const wmEl = document.getElementById("flowRemoveWatermark");
+      if (upEl && typeof ps.upscale_master_2k === "boolean") upEl.checked = ps.upscale_master_2k;
+      if (wmEl && typeof ps.remove_watermark === "boolean") wmEl.checked = ps.remove_watermark;
+      const fpBadge = document.getElementById("flowProjectBadge");
+      if (fpBadge && ps.flow_project_id) {
+        fpBadge.textContent = `Flow 프로젝트 연결됨 (${ps.flow_project_id}) · I2V + R2V(7장) + 2단계 상태합성`;
+      }
+      updateProviderBarUI();
+      if (target === "flow") loadFlowStatus();
+    }
+
     async function loadModels() {
       try {
         const res = await fetch("/api/models");
         availableModels = await res.json();
         const vSelect = document.getElementById("globalVideoModel");
         const iSelect = document.getElementById("globalImageModel");
-        
-        vSelect.innerHTML = availableModels.video.map(m => 
-          `<option value="${m.id}">[${m.tier.toUpperCase()}] ${m.name} (${m.credits})</option>`
-        ).join("");
-        vSelect.value = availableModels.default_video || "seedance_2_0_mini";
 
-        iSelect.innerHTML = availableModels.image.map(m => 
+        const hfVideos = (availableModels.video || []).filter(m => m.provider !== "flow");
+        const flowVideos = (availableModels.video || []).filter(m => m.provider === "flow");
+        const hfImages = (availableModels.image || []).filter(m => m.provider !== "flow");
+        const flowImages = (availableModels.image || []).filter(m => m.provider === "flow");
+
+        const renderOpts = (list) => list.map(m =>
           `<option value="${m.id}">[${m.tier.toUpperCase()}] ${m.name} (${m.credits})</option>`
         ).join("");
+
+        vSelect.innerHTML = `<optgroup label="Higgsfield">${renderOpts(hfVideos)}</optgroup>`
+          + `<optgroup label="Google Flow (CLI)">${renderOpts(flowVideos)}</optgroup>`;
+        iSelect.innerHTML = `<optgroup label="Higgsfield">${renderOpts(hfImages)}</optgroup>`
+          + `<optgroup label="Google Flow (CLI)">${renderOpts(flowImages)}</optgroup>`;
+
+        lastProviderModels.higgsfield.video = availableModels.default_video || "seedance_2_0_mini";
+        lastProviderModels.higgsfield.image = availableModels.default_image || "nano_banana_2_1";
+        lastProviderModels.flow.video = availableModels.default_flow_video || "flow:omni-1.2-flash";
+        lastProviderModels.flow.image = availableModels.default_flow_image || "flow:nano-2.1";
+
+        vSelect.value = lastProviderModels.higgsfield.video;
+        iSelect.value = lastProviderModels.higgsfield.image;
+        updateProviderBarUI();
       } catch (e) {
         console.error("Failed to load models:", e);
       }
@@ -948,6 +1213,7 @@
         const data = await res.json();
         if (requestedProject !== currentProject || requestedEpoch !== projectEpoch || data.project !== requestedProject) return;
         projectData = data;
+        if (data.provider_settings) applyProjectProviderSettings(data.provider_settings);
         renderScreenplayTab();
         renderBreakdownTab();
         renderAssetsTab();
@@ -1212,7 +1478,8 @@
           body: JSON.stringify({
             project: currentProject,
             segment_id: segmentId,
-            model: selectedImgModel
+            model: selectedImgModel,
+            video_model: document.getElementById("globalVideoModel")?.value
           })
         });
         const data = await res.json();
@@ -1742,16 +2009,25 @@
     function renderKeyframesTab() {
       const grid = document.getElementById("keyframesGrid");
       const keyframes = projectData.keyframes || [];
-      grid.innerHTML = keyframes.map(kf => `
+      const isFlow = activeProvider === "flow";
+      grid.innerHTML = keyframes.map(kf => {
+        const isFlowR2v = isFlow && kf.effective_mode === 'keyframe' && kf.flow_generation_mode === 'r2v';
+        return `
         <div class="keyframe-card">
           <div class="media-preview-box ratio-9-16">
-            ${kf.effective_mode === 'needs_review' ? `<span class="media-placeholder">⚠️ 연결 판정 확인 필요<br>아래 시작 화면에서 직접 선택해 주세요</span>` : kf.effective_mode === 'previous_frame' ? (kf.continuity_frame_url ? `<img src="${kf.continuity_frame_url}" alt="${kf.previous_segment_id} 영상에서 추출한 마지막 프레임" />` : `<span class="media-placeholder">🔗 ${kf.previous_segment_id} 영상에서 이어지는 씬<br>${['stale','unverified'].includes(kf.continuity_frame_status) ? '이전 추출본 확인 불가 · 다음 영상 생성 시 다시 추출' : '영상 생성 시 마지막 프레임을 추출합니다'}</span>`) : kf.effective_mode === 'state_reference' ? `<span class="media-placeholder">🔗 ${kf.previous_segment_id} 영상 상태 참고<br>장소·인물 기준과 이전 영상으로 새 구도를 생성합니다</span>` : (kf.web_url ? `<img src="${kf.web_url}" />` : `<span class="media-placeholder">${kf.continuity_plan_pending ? '연결 방식 판별 전 · 이미지 생성 대기' : '키프레임 미생성'}</span>`)}
+            ${kf.effective_mode === 'needs_review' ? `<span class="media-placeholder">⚠️ 연결 판정 확인 필요<br>아래 시작 화면에서 직접 선택해 주세요</span>` : isFlowR2v ? `<span class="media-placeholder">🎬 Flow R2V 멀티샷 직결<br>마스터 레퍼런스로 영상 직접 생성<br>(키프레임 생략)</span>` : kf.effective_mode === 'previous_frame' ? (kf.continuity_frame_url ? `<img src="${kf.continuity_frame_url}" alt="${kf.previous_segment_id} 영상에서 추출한 마지막 프레임" />` : `<span class="media-placeholder">🔗 ${kf.previous_segment_id} 영상에서 이어지는 씬<br>${['stale','unverified'].includes(kf.continuity_frame_status) ? '이전 추출본 확인 불가 · 다음 영상 생성 시 다시 추출' : '영상 생성 시 마지막 프레임을 추출합니다'}</span>`) : kf.effective_mode === 'state_reference' ? `<span class="media-placeholder">🔗 ${kf.previous_segment_id} 영상 상태 참고<br>${isFlow ? 'Flow 2단계 상태합성(i2i→i2v)으로 영상 단계에서 새 구도를 생성합니다' : '장소·인물 기준과 이전 영상으로 새 구도를 생성합니다'}</span>` : (kf.web_url ? `<img src="${kf.web_url}" />` : `<span class="media-placeholder">${kf.continuity_plan_pending ? '연결 방식 판별 전 · 이미지 생성 대기' : '키프레임 미생성'}</span>`)}
           </div>
           <div class="card-details">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
               <div class="item-name">${kf.segment_id}</div>
-              ${kf.effective_mode === 'previous_frame' ? '<span>🔗 이어지는 씬</span>' : kf.effective_mode === 'state_reference' ? '<span>🔗 이전 영상 참고 새 구도</span>' : summarizeKeyframeRefs(kf.refs)}
+              ${isFlowR2v ? '<span style="color:#137333;font-weight:600;font-size:11px;">🎬 Flow R2V 직결</span>' : kf.effective_mode === 'previous_frame' ? '<span>🔗 이어지는 씬</span>' : kf.effective_mode === 'state_reference' ? `<span>🔗 ${isFlow ? 'Flow 2단계 상태합성' : '이전 영상 참고 새 구도'}</span>` : summarizeKeyframeRefs(kf.refs)}
             </div>
+            ${isFlow && kf.effective_mode === 'keyframe' ? `<label style="display:block;font-size:12px;margin-top:6px;">Flow 생성 방식
+              <select onchange="saveFlowGenerationMode('${kf.segment_id}', this.value)" style="width:100%;margin-top:3px;">
+                <option value="auto" ${kf.flow_generation_override === 'auto' ? 'selected' : ''}>자동 (${(kf.flow_generation_mode || 'i2v').toUpperCase()})</option>
+                <option value="i2v" ${kf.flow_generation_override === 'i2v' ? 'selected' : ''}>I2V (키프레임 선고정 → 애니메이션)</option>
+                <option value="r2v" ${kf.flow_generation_override === 'r2v' ? 'selected' : ''}>R2V (멀티샷 레퍼런스 직결, 키프레임 생략)</option>
+              </select></label>` : ''}
             ${kf.effective_mode === 'previous_frame' && kf.continuity_frame_url ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">${kf.previous_segment_id} 영상에서 추출한 시작 이미지 · 해당 영상 생성의 성공 여부와 별개</div>` : ''}
             ${kf.previous_segment_id ? `<label style="display:block;font-size:12px;margin-top:8px;">시작 화면
               <select onchange="saveContinuityMode('${kf.segment_id}', this.value)" style="width:100%;margin-top:4px;">
@@ -1762,16 +2038,33 @@
               </select></label>` : ''}
             ${['previous_frame','state_reference'].includes(kf.effective_mode) && kf.exists ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">기존 이미지는 보관되며 이 연결 설정에서는 사용하지 않습니다.</div>' : ''}
             ${kf.effective_mode === 'needs_review' ? `<div style="font-size:11px;color:#b3261e;margin-top:4px;">⚠️ ${kf.continuity_auto?.reason || '자동 판정 근거가 불확실합니다.'}</div>` : ''}
-            ${kf.effective_mode === 'state_reference' ? '<div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">이전 영상과 장소·인물 기준 이미지를 영상 생성 모델에 직접 전달합니다.</div>' : ''}
+            ${kf.effective_mode === 'state_reference' ? `<div style="font-size:11px;color:var(--text-secondary);margin-top:4px;">${isFlow ? '직전 끝 프레임 + 인물/장소 레퍼런스로 i2i 상태 합성 후 i2v로 렌더링합니다.' : '이전 영상과 장소·인물 기준 이미지를 영상 생성 모델에 직접 전달합니다.'}</div>` : ''}
             <div class="item-desc" style="max-height: 40px; overflow: hidden; text-overflow: ellipsis;">
               ${kf.prompt || ''}
             </div>
             <div style="margin-top: 8px; display: flex; justify-content: space-between;">
-              ${['previous_frame','state_reference','needs_review'].includes(kf.effective_mode) ? '' : `<button class="btn btn-secondary" style="font-size: 11px; padding: 2px 8px;" onclick="reRollKeyframe('${kf.segment_id}')">🔄 단독 리롤</button>`}
+              ${(['previous_frame','state_reference','needs_review'].includes(kf.effective_mode) || isFlowR2v) ? '' : `<button class="btn btn-secondary" style="font-size: 11px; padding: 2px 8px;" onclick="reRollKeyframe('${kf.segment_id}')">🔄 단독 리롤</button>`}
             </div>
           </div>
         </div>
-      `).join("") || "<div style='color: var(--text-muted);'>키프레임 정보가 없습니다.</div>";
+      `;
+      }).join("") || "<div style='color: var(--text-muted);'>키프레임 정보가 없습니다.</div>";
+    }
+
+    async function saveFlowGenerationMode(segmentId, mode) {
+      try {
+        const res = await fetch('/api/flow_generation_mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project: currentProject, segment_id: segmentId, mode })
+        });
+        const data = await res.json();
+        if (!data.success) throw new Error(data.error || '저장 실패');
+        showToast(`${segmentId} Flow 생성 방식 저장됨 (${mode.toUpperCase()})`, 'info');
+        await refreshProjectData();
+      } catch (e) {
+        showToast('Flow 생성 방식 저장 실패: ' + e.message, 'error');
+      }
     }
 
     /* 5. Takes & Final Cut Tab */
@@ -1956,7 +2249,7 @@
       const res = await fetch("/api/run_stage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project: currentProject, stage, model: targetModel, image_model: selectedImgModel, skip_existing: skipExisting })
+        body: JSON.stringify({ project: currentProject, stage, model: targetModel, image_model: selectedImgModel, video_model: selectedVidModel, skip_existing: skipExisting })
       });
       const data = await res.json();
       if (data.success) {

@@ -39,6 +39,28 @@ from pipeline.antigravity_bridge import (
     process_bible_and_breakdown_request,
     process_breakdown_feedback_request,
 )
+from pipeline.providers import (
+    DEFAULT_FLOW_IMAGE,
+    DEFAULT_FLOW_VIDEO,
+    FLOW_IMAGE_MODELS,
+    FLOW_VIDEO_MODELS,
+    is_flow_model,
+    load_provider_settings,
+    resolve_provider,
+    save_provider_settings,
+    validate_provider_pair,
+)
+from pipeline.providers.flow_client import check_auth_status
+from pipeline.providers.flow_pipeline import (
+    load_flow_generation_modes,
+    run_flow_single_keyframe,
+    run_flow_single_take,
+    run_flow_stage2_assets,
+    run_flow_stage4_keyframes,
+    run_flow_stage5_takes,
+    save_flow_generation_modes,
+)
+from pipeline.providers.flow_prompt_builder import recommend_segment_generation_mode
 
 PORT = 8899
 BASE_DIR = Path(__file__).resolve().parent
@@ -155,6 +177,51 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return
         elif path == "/api/models":
             self.send_json_response(self.get_available_models())
+            return
+        elif path == "/api/flow/status":
+            profile = query.get("profile", [None])[0]
+            st = check_auth_status(profile=profile)
+            from pipeline.providers.flow_client import resolve_flow_binary, build_flow_env
+            fbin = resolve_flow_binary()
+            st["binary"] = fbin
+            try:
+                vres = subprocess.run([fbin, "--version"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=build_flow_env(), timeout=10)
+                st["version"] = (vres.stdout or "").strip().splitlines()[-1] if vres.returncode == 0 else ""
+            except Exception:
+                st["version"] = ""
+            self.send_json_response(st)
+            return
+        elif path == "/api/higgsfield/status":
+            hbin = resolve_binary("higgsfield")
+            try:
+                res = subprocess.run(
+                    [hbin, "account", "status", "--json"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    timeout=15,
+                )
+                if res.returncode == 0:
+                    data = json.loads(res.stdout)
+                    self.send_json_response({
+                        "connected": True,
+                        "binary": hbin,
+                        "email": data.get("email", ""),
+                        "credits": data.get("credits"),
+                        "plan": data.get("subscription_plan_type", ""),
+                    })
+                else:
+                    self.send_json_response({
+                        "connected": False,
+                        "binary": hbin,
+                        "detail": (res.stdout or "").strip() or f"exit {res.returncode}",
+                    })
+            except Exception as exc:
+                self.send_json_response({
+                    "connected": False,
+                    "binary": hbin,
+                    "detail": str(exc),
+                })
             return
         elif path == "/api/job_status":
             self.send_json_response(JOB_STATUS)
@@ -397,15 +464,52 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 self.send_json_response({"success": False, "error": str(e)})
             return
 
+        elif path == "/api/provider_settings":
+            project = body.get("project")
+            if not project:
+                self.send_json_response({"success": False, "error": "project가 필요합니다."}, status=400)
+                return
+            proj_dir = OUTPUTS_DIR / project
+            updates = {
+                k: body.get(k)
+                for k in (
+                    "provider", "video_model", "image_model",
+                    "flow_profile", "upscale_master_2k", "remove_watermark",
+                    "jitter_seconds", "flow_resolution",
+                )
+                if k in body
+            }
+            saved = save_provider_settings(proj_dir, updates)
+            self.send_json_response({"success": True, "provider_settings": saved})
+            return
+
+        elif path == "/api/flow_generation_mode":
+            project = body.get("project")
+            segment_id = body.get("segment_id")
+            mode = body.get("mode")
+            if not project or not segment_id:
+                self.send_json_response({"success": False, "error": "project와 segment_id가 필요합니다."}, status=400)
+                return
+            modes = save_flow_generation_modes(OUTPUTS_DIR / project, "EP001", {segment_id: mode})
+            self.send_json_response({"success": True, "flow_generation_modes": modes})
+            return
+
         elif path == "/api/run_stage":
             project = body.get("project")
             stage = str(body.get("stage"))
             model = body.get("model")
             image_model = body.get("image_model")
+            video_model = body.get("video_model") or (model if stage == "5" else None)
+            effective_img = image_model or (model if stage in ("2", "4") else None)
+            if stage in ("2", "4", "5"):
+                _, pair_err = validate_provider_pair(video_model, effective_img)
+                if pair_err:
+                    self.send_json_response({"success": False, "error": pair_err}, status=400)
+                    return
             skip_existing = bool(body.get("skip_existing", False))
             threading.Thread(
                 target=self.execute_stage_task,
-                args=(project, stage, model, skip_existing, image_model),
+                args=(project, stage, model, skip_existing, effective_img, video_model),
                 daemon=True,
             ).start()
             mode_label = " (미생성 항목만 이어하기)" if skip_existing else ""
@@ -416,6 +520,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             project = body.get("project")
             img_model = body.get("img_model")
             vid_model = body.get("vid_model")
+            _, pair_err = validate_provider_pair(vid_model, img_model)
+            if pair_err:
+                self.send_json_response({"success": False, "error": pair_err}, status=400)
+                return
             threading.Thread(target=self.execute_auto_pipeline_task, args=(project, img_model, vid_model), daemon=True).start()
             self.send_json_response({"success": True, "message": "Full automated pipeline execution queued"})
             return
@@ -468,12 +576,17 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             project = body.get("project")
             segment_id = body.get("segment_id")
             model = body.get("model")
+            video_model = body.get("video_model")
             if not project or not segment_id:
                 self.send_json_response({"success": False, "error": "project와 segment_id가 필요합니다."}, status=400)
                 return
+            _, pair_err = validate_provider_pair(video_model, model)
+            if pair_err:
+                self.send_json_response({"success": False, "error": pair_err}, status=400)
+                return
             threading.Thread(
                 target=self.execute_single_keyframe_task,
-                args=(project, segment_id, model),
+                args=(project, segment_id, model, video_model),
                 daemon=True,
             ).start()
             self.send_json_response({"success": True, "message": f"{segment_id} 키프레임 단독 리롤이 시작되었습니다."})
@@ -486,6 +599,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             image_model = body.get("image_model")
             if not project or not segment_id:
                 self.send_json_response({"success": False, "error": "project와 segment_id가 필요합니다."}, status=400)
+                return
+            _, pair_err = validate_provider_pair(model, image_model)
+            if pair_err:
+                self.send_json_response({"success": False, "error": pair_err}, status=400)
                 return
             threading.Thread(
                 target=self.execute_single_take_task,
@@ -517,33 +634,40 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         return projects
 
     def get_available_models(self):
+        cfg = load_config()
+        hf_video = [
+            {"id": "seedance_2_0_mini", "name": "Seedance 2.0 Mini", "badge": "기본 / 4~15초 가성비", "credits": "5 credits", "tier": "budget", "provider": "higgsfield"},
+            {"id": "seedance_2_0", "name": "Seedance 2.0", "badge": "고화질 / 4~15초", "credits": "요금 확인 필요", "tier": "flagship", "provider": "higgsfield"},
+            {"id": "wan3_0", "name": "Wan 3.0", "badge": "오디오 지원", "credits": "요금 확인 필요", "tier": "standard", "provider": "higgsfield"},
+            {"id": "seedance_2_5", "name": "Seedance 2.5", "badge": "얼굴 고정 최강 (Omni Ref)", "credits": "10 credits", "tier": "flagship", "provider": "higgsfield"},
+            {"id": "wan2_6", "name": "Wan 2.6 Video", "badge": "저크레딧 가성비", "credits": "8 credits", "tier": "budget", "provider": "higgsfield"},
+            {"id": "kling_4_0_flash", "name": "Kling 4.0 Flash", "badge": "고속 저비용", "credits": "6 credits", "tier": "budget", "provider": "higgsfield"},
+            {"id": "veo3_1_lite", "name": "Google Veo 3.1 Lite", "badge": "구글 경량 모델", "credits": "7 credits", "tier": "budget", "provider": "higgsfield"},
+            {"id": "grok_video_v15_lite", "name": "Grok 1.5 Lite", "badge": "경량 프리뷰", "credits": "6 credits", "tier": "budget", "provider": "higgsfield"},
+            {"id": "kling4_0", "name": "Kling 4.0", "badge": "시네마틱 물리 플래그십", "credits": "12 credits", "tier": "flagship", "provider": "higgsfield"},
+            {"id": "veo3_1", "name": "Google Veo 3.1", "badge": "구글 플래그십", "credits": "15 credits", "tier": "flagship", "provider": "higgsfield"},
+            {"id": "minimax_h3", "name": "MiniMax H3 (Hailuo)", "badge": "인물 감정 특화", "credits": "10 credits", "tier": "flagship", "provider": "higgsfield"},
+        ]
+        hf_image = [
+            {"id": "nano_banana_2_1", "name": "Nano Banana 2.1", "badge": "현재 기본 / 멀티 레퍼런스", "credits": "2 credits", "tier": "standard", "provider": "higgsfield"},
+            {"id": "nano_banana_pro", "name": "Nano Banana Pro", "badge": "고화질 디테일 극대화", "credits": "4 credits", "tier": "flagship", "provider": "higgsfield"},
+            {"id": "nano_banana_2_lite", "name": "Nano Banana 2 Lite", "badge": "최저가 프리뷰", "credits": "1 credit", "tier": "budget", "provider": "higgsfield"},
+            {"id": "nano_banana_flash", "name": "Nano Banana 2 Flash", "badge": "초고속 시안", "credits": "1 credit", "tier": "budget", "provider": "higgsfield"},
+            {"id": "seedream_5_0_flash", "name": "Seedream 5.0 Flash", "badge": "바이트댄스 저비용", "credits": "1 credit", "tier": "budget", "provider": "higgsfield"},
+            {"id": "seedream_v5_lite", "name": "Seedream 5.0 Lite", "badge": "경량 실사", "credits": "1 credit", "tier": "budget", "provider": "higgsfield"},
+            {"id": "seedream_5_5", "name": "Seedream 5.5", "badge": "고해상도 실사", "credits": "3 credits", "tier": "flagship", "provider": "higgsfield"},
+            {"id": "flux_3_image", "name": "FLUX 3 Image", "badge": "현존 최고 텍스처", "credits": "4 credits", "tier": "flagship", "provider": "higgsfield"},
+            {"id": "gpt_image_2_6", "name": "GPT Image 2.6", "badge": "OpenAI 구도 이해 최상", "credits": "4 credits", "tier": "flagship", "provider": "higgsfield"},
+            {"id": "text2image_soul_v2", "name": "Higgsfield Soul 2.0", "badge": "시네마틱 인물 특화", "credits": "3 credits", "tier": "flagship", "provider": "higgsfield"},
+        ]
         return {
-            "default_video": load_config().get("video", {}).get("model", "seedance_2_0_mini"),
-            "video": [
-                {"id": "seedance_2_0_mini", "name": "Seedance 2.0 Mini", "badge": "기본 / 4~15초 가성비", "credits": "5 credits", "tier": "budget"},
-                {"id": "seedance_2_0", "name": "Seedance 2.0", "badge": "고화질 / 4~15초", "credits": "요금 확인 필요", "tier": "flagship"},
-                {"id": "wan3_0", "name": "Wan 3.0", "badge": "오디오 지원", "credits": "요금 확인 필요", "tier": "standard"},
-                {"id": "seedance_2_5", "name": "Seedance 2.5", "badge": "얼굴 고정 최강 (Omni Ref)", "credits": "10 credits", "tier": "flagship"},
-                {"id": "wan2_6", "name": "Wan 2.6 Video", "badge": "저크레딧 가성비", "credits": "8 credits", "tier": "budget"},
-                {"id": "kling_4_0_flash", "name": "Kling 4.0 Flash", "badge": "고속 저비용", "credits": "6 credits", "tier": "budget"},
-                {"id": "veo3_1_lite", "name": "Google Veo 3.1 Lite", "badge": "구글 경량 모델", "credits": "7 credits", "tier": "budget"},
-                {"id": "grok_video_v15_lite", "name": "Grok 1.5 Lite", "badge": "경량 프리뷰", "credits": "6 credits", "tier": "budget"},
-                {"id": "kling4_0", "name": "Kling 4.0", "badge": "시네마틱 물리 플래그십", "credits": "12 credits", "tier": "flagship"},
-                {"id": "veo3_1", "name": "Google Veo 3.1", "badge": "구글 플래그십", "credits": "15 credits", "tier": "flagship"},
-                {"id": "minimax_h3", "name": "MiniMax H3 (Hailuo)", "badge": "인물 감정 특화", "credits": "10 credits", "tier": "flagship"}
-            ],
-            "image": [
-                {"id": "nano_banana_2_1", "name": "Nano Banana 2.1", "badge": "현재 기본 / 멀티 레퍼런스", "credits": "2 credits", "tier": "standard"},
-                {"id": "nano_banana_pro", "name": "Nano Banana Pro", "badge": "고화질 디테일 극대화", "credits": "4 credits", "tier": "flagship"},
-                {"id": "nano_banana_2_lite", "name": "Nano Banana 2 Lite", "badge": "최저가 프리뷰", "credits": "1 credit", "tier": "budget"},
-                {"id": "nano_banana_flash", "name": "Nano Banana 2 Flash", "badge": "초고속 시안", "credits": "1 credit", "tier": "budget"},
-                {"id": "seedream_5_0_flash", "name": "Seedream 5.0 Flash", "badge": "바이트댄스 저비용", "credits": "1 credit", "tier": "budget"},
-                {"id": "seedream_v5_lite", "name": "Seedream 5.0 Lite", "badge": "경량 실사", "credits": "1 credit", "tier": "budget"},
-                {"id": "seedream_5_5", "name": "Seedream 5.5", "badge": "고해상도 실사", "credits": "3 credits", "tier": "flagship"},
-                {"id": "flux_3_image", "name": "FLUX 3 Image", "badge": "현존 최고 텍스처", "credits": "4 credits", "tier": "flagship"},
-                {"id": "gpt_image_2_6", "name": "GPT Image 2.6", "badge": "OpenAI 구도 이해 최상", "credits": "4 credits", "tier": "flagship"},
-                {"id": "text2image_soul_v2", "name": "Higgsfield Soul 2.0", "badge": "시네마틱 인물 특화", "credits": "3 credits", "tier": "flagship"}
-            ]
+            "default_provider": cfg.get("provider", "higgsfield"),
+            "default_video": cfg.get("video", {}).get("model", "seedance_2_0_mini"),
+            "default_image": cfg.get("image", {}).get("model", "nano_banana_2_1"),
+            "default_flow_video": cfg.get("flow", {}).get("video_model", DEFAULT_FLOW_VIDEO),
+            "default_flow_image": cfg.get("flow", {}).get("image_model", DEFAULT_FLOW_IMAGE),
+            "video": hf_video + FLOW_VIDEO_MODELS,
+            "image": hf_image + FLOW_IMAGE_MODELS,
         }
 
     def get_project_data(self, project_name):
@@ -620,6 +744,10 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
         # Keyframes
         keyframes = []
+        provider_settings = load_provider_settings(proj_dir)
+        flow_gen_modes = load_flow_generation_modes(proj_dir, "EP001")
+        flow_vid_model = provider_settings.get("video_model") if is_flow_model(provider_settings.get("video_model")) else DEFAULT_FLOW_VIDEO
+        seg_by_id = {s["id"]: s for s in breakdown.get("segments", []) if isinstance(s, dict) and s.get("id")}
         continuity_modes = load_continuity_modes(proj_dir, "EP001")
         loaded_plan = load_continuity_plan(proj_dir, "EP001")
         continuity_plan = (loaded_plan or {}).get("decisions", {})
@@ -633,6 +761,15 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 previous_id = kf_tasks[kf_index-1]['segment_id'] if kf_index else None
                 frame_status = continuity_frame_status(proj_dir, 'EP001', seg_id, previous_id) if previous_id and effective_mode == 'previous_frame' else {'state': 'not_applicable', 'path': None}
                 frame_url = _versioned_url(f"/outputs/{project_name}/episodes/EP001/keyframes/continuity/{seg_id}_from_{previous_id}.png", frame_status['path']) if frame_status['path'] else None
+                try:
+                    flow_eff_gen = recommend_segment_generation_mode(
+                        seg_by_id.get(seg_id, {"id": seg_id}),
+                        effective_mode or "keyframe",
+                        flow_vid_model,
+                        flow_gen_modes.get(seg_id),
+                    )
+                except Exception:
+                    flow_eff_gen = "i2v"
                 keyframes.append({
                     "segment_id": seg_id,
                     "exists": kf_cand.exists(),
@@ -645,7 +782,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     "previous_segment_id": previous_id,
                     "continuity_frame_url": frame_url,
                     "continuity_frame_status": frame_status['state'],
-                    "continuity_plan_pending": bool(kf_index and effective_mode is None)
+                    "continuity_plan_pending": bool(kf_index and effective_mode is None),
+                    "flow_generation_mode": flow_eff_gen,
+                    "flow_generation_override": flow_gen_modes.get(seg_id, "auto"),
                 })
 
         # Takes & Final Cut
@@ -659,6 +798,11 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 review = take_reviews.get(seg_id)
                 if review and (not take_cand.exists() or review.get('take_mtime_ns') != take_cand.stat().st_mtime_ns):
                     review = None
+                effective_c = continuity_modes.get(seg_id, continuity_plan.get(seg_id, {}).get('mode')) if seg_index else 'keyframe'
+                try:
+                    flow_eff_gen = recommend_segment_generation_mode(seg, effective_c or "keyframe", flow_vid_model, flow_gen_modes.get(seg_id))
+                except Exception:
+                    flow_eff_gen = "i2v"
                 takes.append({
                     "segment_id": seg_id,
                     "exists": take_cand.exists(),
@@ -667,7 +811,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     "continuity_mode": continuity_modes.get(seg_id, "auto"),
                     "continuity_auto": continuity_plan.get(seg_id),
                     "dialogue_review": review,
-                    "previous_segment_id": breakdown["segments"][seg_index - 1]["id"] if seg_index else None
+                    "previous_segment_id": breakdown["segments"][seg_index - 1]["id"] if seg_index else None,
+                    "flow_generation_mode": flow_eff_gen,
+                    "flow_generation_override": flow_gen_modes.get(seg_id, "auto"),
                 })
 
         final_cut_url = None
@@ -700,7 +846,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "clean_cut_url": clean_cut_url,
             "dialogue_review": dialogue_review,
             "proposals": proposals,
-            "proposal_review": review_proposals(proposals or {})
+            "proposal_review": review_proposals(proposals or {}),
+            "provider_settings": provider_settings,
+            "flow_generation_modes": flow_gen_modes,
         }
 
     def execute_bridge_task(self, bridge_req):
@@ -753,17 +901,17 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         try:
             # 1. Stage 2: Master Sheets & Slicing
             JOB_STATUS["logs"].append("▶️ 1/3단계: 마스터 시트 3종 생성 및 스마트 슬라이싱 시작...")
-            if self.execute_stage_task(project, "2", model_override=img_model) is False:
+            if self.execute_stage_task(project, "2", model_override=img_model, image_model_override=img_model, video_model_override=vid_model) is False:
                 return
             
             # 2. Stage 4: Keyframes Generation
             JOB_STATUS["logs"].append("▶️ 2/3단계: 전체 세그먼트 키프레임 생성 시작...")
-            if self.execute_stage_task(project, "4", model_override=img_model) is False:
+            if self.execute_stage_task(project, "4", model_override=img_model, image_model_override=img_model, video_model_override=vid_model) is False:
                 return
 
             # 3. Stage 5 & Final Cut
             JOB_STATUS["logs"].append("▶️ 3/3단계: 비디오 테이크 렌더링 & 24fps 최종 컷 인코딩 시작...")
-            if self.execute_stage_task(project, "5", model_override=vid_model, image_model_override=img_model) is False:
+            if self.execute_stage_task(project, "5", model_override=vid_model, image_model_override=img_model, video_model_override=vid_model) is False:
                 return
 
             JOB_STATUS["progress"] = 100
@@ -773,13 +921,35 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         finally:
             JOB_STATUS["current_job"] = None
 
-    def execute_stage_task(self, project, stage, model_override=None, skip_existing=False, image_model_override=None):
+    def execute_stage_task(self, project, stage, model_override=None, skip_existing=False, image_model_override=None, video_model_override=None):
         JOB_STATUS["error"] = None
         JOB_STATUS["error_id"] = None
         JOB_STATUS["current_job"] = f"Stage {stage} on {project}"
         JOB_STATUS["progress"] = 10
         JOB_STATUS["logs"] = [f"▶️ Starting Stage {stage} for project '{project}'{' (미생성만 이어하기)' if skip_existing else ''}..."]
         try:
+            proj_dir = OUTPUTS_DIR / project
+            active_provider = resolve_provider(
+                video_model=video_model_override or (model_override if str(stage) == "5" else None),
+                image_model=image_model_override or (model_override if str(stage) in ("2", "4") else None),
+                project_dir=proj_dir,
+            )
+            if active_provider == "flow" and str(stage) in ("2", "4", "5"):
+                def _flow_progress(pct, label):
+                    JOB_STATUS["progress"] = pct
+                    JOB_STATUS["current_job"] = label
+                settings = load_provider_settings(proj_dir)
+                flow_img = image_model_override or (model_override if is_flow_model(model_override) and str(stage) in ("2", "4") else None) or settings.get("image_model", DEFAULT_FLOW_IMAGE)
+                flow_vid = video_model_override or (model_override if is_flow_model(model_override) and str(stage) == "5" else None) or settings.get("video_model", DEFAULT_FLOW_VIDEO)
+                if str(stage) == "2":
+                    run_flow_stage2_assets(proj_dir, project, image_model=flow_img, skip_existing=skip_existing, log_fn=JOB_STATUS["logs"].append, progress_fn=_flow_progress)
+                    return
+                if str(stage) == "4":
+                    run_flow_stage4_keyframes(proj_dir, project, "EP001", image_model=flow_img, video_model=flow_vid, skip_existing=skip_existing, log_fn=JOB_STATUS["logs"].append, progress_fn=_flow_progress)
+                    return
+                if str(stage) == "5":
+                    run_flow_stage5_takes(proj_dir, project, "EP001", video_model=flow_vid, image_model=flow_img, skip_existing=skip_existing, log_fn=JOB_STATUS["logs"].append, progress_fn=_flow_progress)
+                    return
             if str(stage) == "6":
                 JOB_STATUS["current_job"] = "STT 자막 생성 및 최종 컷 합성 중..."
                 cut_res = build_final_cut(OUTPUTS_DIR / project, "EP001", burn_subtitles=True)
@@ -1109,7 +1279,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         finally:
             JOB_STATUS["current_job"] = None
 
-    def execute_single_keyframe_task(self, project, segment_id, model_override=None):
+    def execute_single_keyframe_task(self, project, segment_id, model_override=None, video_model_override=None):
         JOB_STATUS["error"] = None
         JOB_STATUS["error_id"] = None
         JOB_STATUS["current_job"] = f"키프레임 단독 리롤 중: {segment_id}"
@@ -1118,6 +1288,14 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         try:
             proj_dir = OUTPUTS_DIR / project
             ep_id = "EP001"
+            if resolve_provider(image_model=model_override, video_model=video_model_override, project_dir=proj_dir) == "flow":
+                settings = load_provider_settings(proj_dir)
+                flow_img = model_override if is_flow_model(model_override) else settings.get("image_model", DEFAULT_FLOW_IMAGE)
+                flow_vid = video_model_override if is_flow_model(video_model_override) else settings.get("video_model", DEFAULT_FLOW_VIDEO)
+                target_kf_path = run_flow_single_keyframe(proj_dir, project, ep_id, segment_id, image_model=flow_img, video_model=flow_vid, log_fn=JOB_STATUS["logs"].append)
+                JOB_STATUS["progress"] = 100
+                JOB_STATUS["logs"].append(f"✅ [Flow 단독 리롤 완료] {target_kf_path.name} 교체 완료!")
+                return
             validate_master_assets(proj_dir)
             plan = ensure_continuity_plan(proj_dir, ep_id, log_fn=JOB_STATUS['logs'].append)
             overrides = load_continuity_modes(proj_dir, ep_id)
@@ -1169,10 +1347,22 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         JOB_STATUS["error_id"] = None
         JOB_STATUS["current_job"] = f"비디오 단독 렌더링 중: {segment_id}"
         JOB_STATUS["progress"] = 20
-        JOB_STATUS["logs"].append(f"🎬 [단독 렌더링] {segment_id} 비디오(I2V) 생성 시작...")
+        JOB_STATUS["logs"].append(f"🎬 [단독 렌더링] {segment_id} 비디오 생성 시작...")
         try:
             proj_dir = OUTPUTS_DIR / project
             ep_id = "EP001"
+            if resolve_provider(video_model=model_override, image_model=image_model_override, project_dir=proj_dir) == "flow":
+                settings = load_provider_settings(proj_dir)
+                flow_vid = model_override if is_flow_model(model_override) else settings.get("video_model", DEFAULT_FLOW_VIDEO)
+                flow_img = image_model_override if is_flow_model(image_model_override) else settings.get("image_model", DEFAULT_FLOW_IMAGE)
+                target_take_path = run_flow_single_take(proj_dir, project, ep_id, segment_id, video_model=flow_vid, image_model=flow_img, log_fn=JOB_STATUS["logs"].append)
+                JOB_STATUS["current_job"] = f"{segment_id} 대사 STT 검수 중..."
+                review = review_single_take(proj_dir, ep_id, segment_id)
+                if review and review.get("needs_review"):
+                    JOB_STATUS["logs"].append(f"⚠️ {segment_id} 대사 확인 필요: {'영상 끝 잘림 의심' if review.get('end_cut_risk') else '대본과 발화 차이 또는 STT 실패'}.")
+                JOB_STATUS["progress"] = 100
+                JOB_STATUS["logs"].append(f"✅ [Flow 단독 렌더링 완료] {target_take_path.name} 교체 완료!")
+                return
             takes_dir = ensure_dir(proj_dir / "episodes" / ep_id / "takes")
             tasks = prepare_video_tasks(proj_dir, ep_id)
             JOB_STATUS["current_job"] = "스토리와 장면 연결 자동 판별 중..."
