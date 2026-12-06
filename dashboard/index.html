@@ -561,6 +561,11 @@
       </div>
       <span id="flowProjectBadge" style="font-size: 11px; color: var(--text-secondary);">Flow 분리 엔진 활성 · I2V + R2V(최대 7장) + 2단계 상태합성</span>
     </div>
+    <!-- Persistent Error Banner (Visible whenever backend job fails) -->
+    <div id="globalErrorBanner" style="display: none; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 6px; background: #fce8e6; border: 1px solid #f28b82; color: #a50e0e; font-size: 12px; font-weight: 600;">
+      <span id="globalErrorBannerText" style="white-space: pre-wrap;"></span>
+      <button type="button" onclick="document.getElementById('globalErrorBanner').style.display='none'" style="border: none; background: transparent; color: #a50e0e; font-weight: 700; cursor: pointer; font-size: 14px;">✕</button>
+    </div>
   </div>
 
   <!-- Main Workspaces Container -->
@@ -686,7 +691,7 @@
             </div>
             <button class="btn btn-tonal btn-step" onclick="saveEditedBreakdownData()">💾 수정한 브레이크다운 저장</button>
           </div>
-          <div id="storyReviewSummary" style="flex-shrink: 0; margin: 8px 0; padding: 10px 12px; border-radius: 8px; background: #F1F3F4; color: var(--text-secondary); font-size: 12px; white-space: pre-line;"></div>
+          <div id="storyReviewSummary" style="flex-shrink: 0; margin: 6px 0; padding: 8px 12px; border-radius: 8px; background: #F1F3F4; color: var(--text-secondary); font-size: 12px;"></div>
           
           <div id="segmentsListContainer" style="display: flex; flex-direction: column; gap: 12px; overflow-y: auto; flex: 1; padding-right: 6px;">
             <!-- Rendered Segments with Direct Input Fields -->
@@ -1797,9 +1802,26 @@
       const breakdown = projectData.breakdown || {};
       const reviewBox = document.getElementById("storyReviewSummary");
       const findings = projectData.story_review?.findings || [];
-      reviewBox.textContent = findings.length
-        ? `대본·영상 검수 제안 ${findings.length}건 (저장은 막지 않습니다)\n` + findings.map(f => `${f.segment_id}: ${f.message}`).join("\n")
-        : "대본·영상 기본 검수: 발견된 항목 없음";
+      reviewBox.innerHTML = "";
+      if (findings.length) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.style.cssText = "cursor: pointer; font-weight: 600; user-select: none;";
+        summary.textContent = `⚠️ 대본·영상 검수 제안 ${findings.length}건 (저장은 막지 않습니다 · 클릭해서 펼치기)`;
+        const listDiv = document.createElement("div");
+        listDiv.style.cssText = "max-height: 150px; overflow-y: auto; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border-subtle); line-height: 1.45;";
+        findings.forEach(f => {
+          const row = document.createElement("div");
+          row.style.padding = "2px 0";
+          row.textContent = `${f.segment_id}: ${f.message}`;
+          listDiv.appendChild(row);
+        });
+        details.appendChild(summary);
+        details.appendChild(listDiv);
+        reviewBox.appendChild(details);
+      } else {
+        reviewBox.textContent = "대본·영상 기본 검수: 발견된 항목 없음";
+      }
       segBox.innerHTML = (breakdown.segments || []).map((seg, idx) => `
         <div class="card" style="padding: 12px; background: #FAFAFA;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
@@ -2304,6 +2326,13 @@
 
           if (status.error && status.error_id && status.error_id !== shownJobErrorId) {
             shownJobErrorId = status.error_id;
+            const errBanner = document.getElementById("globalErrorBanner");
+            const errText = document.getElementById("globalErrorBannerText");
+            if (errBanner && errText) {
+              errText.textContent = "❌ " + status.error;
+              errBanner.style.display = "flex";
+            }
+            showToast(status.error, "error");
             alert("작업이 실패하여 중단되었습니다.\n\n" + status.error);
           }
           if (status.current_job) {

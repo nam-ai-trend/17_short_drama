@@ -25,32 +25,11 @@ SKILLS_WRITER_PATH = Path.home() / ".gemini" / "config" / "skills" / "shorts-dra
 
 
 def find_antigravity_cli() -> Optional[Dict[str, str]]:
-    """Locate an available non-interactive Antigravity / Gemini CLI binary."""
-    env_bin = os.environ.get("ANTIGRAVITY_CLI_BIN", "").strip()
-    candidates: List[tuple[str, Path]] = []
-    if env_bin:
-        p = Path(env_bin)
-        kind = "gemini" if "gemini" in p.name.lower() and p.name.lower() != "agy" else "agy"
-        candidates.append((kind, p))
-
-    agy_which = shutil.which("agy")
-    if agy_which:
-        candidates.append(("agy", Path(agy_which)))
-    candidates.append(("agy", Path.home() / ".gemini" / "bin" / "agy"))
-
-    gemini_which = shutil.which("gemini")
-    if gemini_which:
-        candidates.append(("gemini", Path(gemini_which)))
-    candidates.append(("gemini", Path("/opt/homebrew/bin/gemini")))
-
-    seen = set()
-    for kind, path in candidates:
-        resolved = str(path)
-        if resolved in seen:
-            continue
-        seen.add(resolved)
-        if path.exists() and os.access(path, os.X_OK):
-            return {"kind": kind, "path": resolved}
+    """Return active LLM backend descriptor (OpenAI API direct, local CLI disabled)."""
+    key = _openai_setting("OPENAI_API_KEY")
+    if key:
+        model = _openai_setting("OPENAI_MODEL", "gpt-4.1") or "gpt-4.1"
+        return {"kind": "openai", "path": f"openai:{model}"}
     return None
 
 
@@ -224,53 +203,11 @@ def run_openai_prompt(prompt: str, timeout: int = 600) -> str:
 
 
 def run_antigravity_prompt(prompt: str, timeout: int = 600, log_fn: Optional[Callable[[str], None]] = None) -> str:
-    """Execute a single headless prompt via Antigravity CLI (`agy`) or Gemini CLI fallback."""
-    cli = find_antigravity_cli()
-    if not cli:
-        raise RuntimeError(
-            "Antigravity CLI(agy) 또는 Gemini CLI를 찾을 수 없습니다. "
-            "~/.gemini/bin/agy 또는 gemini 설치 상태를 확인해 주세요."
-        )
-
-    env = os.environ.copy()
-    extra_paths = [str(Path.home() / ".gemini" / "bin"), "/opt/homebrew/bin", "/usr/local/bin"]
-    env["PATH"] = ":".join(extra_paths + [env.get("PATH", "")])
-
-    if cli["kind"] == "agy":
-        cmd = [
-            cli["path"],
-            "-p", prompt,
-            "--output-format", "text",
-            "--disable-slash-commands",
-            "--print-timeout", f"{timeout}s",
-        ]
-    else:
-        cmd = [
-            cli["path"],
-            "-p", prompt,
-            "-o", "text",
-        ]
-
-    res = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        timeout=timeout + 15,
-        cwd=str(BASE_DIR),
-        env=env,
-    )
-    output = (res.stdout or "").strip()
-    if res.returncode != 0:
-        err = (res.stderr or output or f"exit code {res.returncode}").strip()
-        normalized = err.lower()
-        if "individual quota reached" in normalized and ("resource_exhausted" in normalized or "429" in normalized):
-            if log_fn:
-                log_fn("⚠️ Antigravity 개인 할당량 소진(429): OpenAI API로 전환합니다. API 사용 요금이 발생할 수 있습니다.")
-            return run_openai_prompt(prompt, timeout=timeout)
-        raise RuntimeError(f"Antigravity CLI 실행 실패 ({cli['kind']}): {err[:400]}")
-    if not output:
-        raise RuntimeError(f"Antigravity CLI ({cli['kind']})가 빈 응답을 반환했습니다.")
-    return output
+    """Execute a single prompt directly via OpenAI API (local agy/gemini CLI disabled)."""
+    model = _openai_setting("OPENAI_MODEL", "gpt-4.1") or "gpt-4.1"
+    if log_fn:
+        log_fn(f"🤖 OpenAI API ({model})로 직접 생성 중...")
+    return run_openai_prompt(prompt, timeout=timeout)
 
 
 def _load_writer_skill_excerpt() -> str:
@@ -1057,6 +994,33 @@ def normalize_breakdown_data(
                 "audio": "Ambient sound",
                 "characters": seg_chars,
             })
+        else:
+            # Repair any inverted/gapped shot timecodes (e.g. "4-5s", "8-7s") so shots are strictly contiguous 0..dur
+            total_int = max(1, int(round(dur)))
+            parsed_ranges: List[tuple[int, int]] = []
+            valid_contiguous = True
+            prev_end = 0
+            for sh in shots:
+                m_tr = re.match(r"^(\d+)-(\d+)s$", str(sh.get("time") or ""))
+                if not m_tr:
+                    valid_contiguous = False
+                    break
+                s_t, e_t = int(m_tr.group(1)), int(m_tr.group(2))
+                if s_t != prev_end or e_t <= s_t or e_t > total_int:
+                    valid_contiguous = False
+                    break
+                parsed_ranges.append((s_t, e_t))
+                prev_end = e_t
+            if not valid_contiguous or prev_end != total_int:
+                n_shots = len(shots)
+                cursor = 0
+                for idx_sh, sh in enumerate(shots):
+                    if idx_sh == n_shots - 1:
+                        nxt = total_int
+                    else:
+                        nxt = min(total_int - (n_shots - 1 - idx_sh), max(cursor + 1, round(total_int * (idx_sh + 1) / n_shots)))
+                    sh["time"] = f"{cursor}-{nxt}s"
+                    cursor = nxt
 
         must_hit = [str(m).strip() for m in (seg.get("must_hit") or []) if str(m).strip()]
         if not must_hit:

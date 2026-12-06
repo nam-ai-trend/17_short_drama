@@ -104,6 +104,21 @@ def _apply_jitter(profile: Optional[str], jitter_seconds: float, log_fn: Optiona
             time.sleep(remaining)
 
 
+def classify_flow_error(stdout: str, returncode: int) -> str:
+    """Translate raw gflow-cli errors into clear, actionable Korean messages for the web UI."""
+    text = (stdout or "").strip()
+    low = text.lower()
+    if any(k in low for k in ("insufficient credit", "not enough credit", "out of credit", "no credits", "credit balance", "크레딧")):
+        return f"💳 Google Flow 크레딧이 부족합니다. Flow 계정의 크레딧을 충전하거나 다른 프로필로 전환해 주세요. ({text[-240:]})"
+    if any(k in low for k in ("no sign-in", "not signed in", "session expired", "auth login", "unauthorized", "401")):
+        return f"🔐 Google Flow 로그인 세션이 만료되었습니다. 터미널에서 `flow auth login` 실행 후 다시 시도해 주세요. ({text[-240:]})"
+    if "403" in low or "waf" in low or "rate limit" in low:
+        return f"⏳ Google Flow 요청 제한(403/Rate Limit)이 발생했습니다. 잠시 후 다시 시도해 주세요. ({text[-240:]})"
+    if "duration" in low and ("cohort" in low or "refused" in low):
+        return f"⏱️ 현재 Flow 계정/모델에서 해당 영상 길이 옵션을 지원하지 않습니다. ({text[-240:]})"
+    return text[-360:] if text else f"Flow CLI 종료 코드 {returncode}"
+
+
 def run_flow_cmd(
     cmd: Sequence[str],
     *,
@@ -113,24 +128,49 @@ def run_flow_cmd(
     log_fn: Optional[Callable[[str], None]] = None,
     cwd: Optional[Union[str, Path]] = None,
 ) -> Dict[str, Any]:
-    """Run a `flow` CLI command serialized per Chrome profile."""
+    """Run a `flow` CLI command serialized per Chrome profile with live stdout capture."""
     lock = _get_profile_lock(profile)
     with lock:
         _apply_jitter(profile, jitter_seconds, log_fn=log_fn)
-        res = subprocess.run(
+        proc = subprocess.Popen(
             list(cmd),
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
             env=build_flow_env(),
-            timeout=timeout,
             cwd=str(cwd) if cwd else None,
         )
+        lines: List[str] = []
+        deadline = time.monotonic() + timeout
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                lines.append(line)
+                stripped = line.strip()
+                if stripped and log_fn and not stripped.startswith("{") and len(stripped) < 220:
+                    low = stripped.lower()
+                    if any(k in low for k in ("credit", "error", "fail", "warn", "upload", "generat", "download", "크레딧")):
+                        log_fn(f"[flow] {stripped}")
+                if time.monotonic() > deadline:
+                    proc.kill()
+                    raise subprocess.TimeoutExpired(cmd=list(cmd), timeout=timeout)
+            proc.wait(timeout=max(1, int(deadline - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raw = "".join(lines)
+            return {
+                "returncode": 124,
+                "stdout": raw + "\nFlow CLI timeout exceeded.",
+                "json": {},
+                "cmd": list(cmd),
+            }
         _LAST_CALL_TIME[profile or "__default__"] = time.monotonic()
-        payload = parse_flow_json(res.stdout)
+        raw_out = "".join(lines)
+        payload = parse_flow_json(raw_out)
         return {
-            "returncode": res.returncode,
-            "stdout": res.stdout or "",
+            "returncode": proc.returncode,
+            "stdout": raw_out,
             "json": payload,
             "cmd": list(cmd),
         }
@@ -256,7 +296,7 @@ def build_t2i_cmd(
         "--model", model,
         "--aspect", aspect,
         "-n", "1",
-        "-o", str(Path(output_path).resolve()),
+        "--out-file", str(Path(output_path).resolve()),
         "--json",
     ]
     if project_id:
@@ -285,7 +325,7 @@ def build_i2i_cmd(
         "--model", model,
         "--aspect", aspect,
         "-n", "1",
-        "-o", str(Path(output_path).resolve()),
+        "--out-file", str(Path(output_path).resolve()),
         "--json",
     ]
     for ref in refs:
@@ -341,7 +381,7 @@ def build_i2v_cmd(
         "--model", model,
         "--aspect", aspect,
         "--count", "1",
-        "-o", str(Path(output_path).resolve()),
+        "--out-file", str(Path(output_path).resolve()),
         "--json",
     ]
     if end_frame:
@@ -379,7 +419,7 @@ def build_r2v_cmd(
         "--model", model,
         "--aspect", aspect,
         "--count", "1",
-        "-o", str(Path(output_path).resolve()),
+        "--out-file", str(Path(output_path).resolve()),
         "--json",
     ]
     for ref in refs:

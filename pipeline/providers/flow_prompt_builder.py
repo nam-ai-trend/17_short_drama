@@ -9,6 +9,30 @@ from pipeline.common import read_json
 from pipeline.providers import get_flow_video_spec, get_flow_image_spec
 
 
+def score_shot_for_blocking(shot: Dict[str, Any]) -> int:
+    """
+    Score a shot's usefulness as a 3D spatial blocking/seating anchor frame.
+    - 1-person close-ups / MCU score 0 (strictly excluded: zero room/seating info).
+    - Multi-character wide/medium shots score highest.
+    """
+    if not isinstance(shot, dict):
+        return 0
+    chars = list(dict.fromkeys(shot.get("characters") or []))
+    size = str(shot.get("size") or "").strip().lower()
+    is_tight = any(k in size for k in ("close-up", "close up", "extreme close", "mcu"))
+    if len(chars) <= 1 and is_tight:
+        return 0
+    size_bonus = 0
+    if "wide" in size:
+        size_bonus = 15
+    elif "medium shot" in size or size == "medium":
+        size_bonus = 8
+    elif "medium close" in size:
+        size_bonus = 2
+    char_bonus = len(chars) * 10 if len(chars) >= 2 else 0
+    return char_bonus + size_bonus
+
+
 def _parse_time_range(raw: Any) -> Optional[Tuple[float, float]]:
     if not raw:
         return None
@@ -26,30 +50,36 @@ def recommend_segment_generation_mode(
 ) -> str:
     """
     Decide whether a Flow segment should execute as `r2v` or `i2v`.
-    - `previous_frame` and `state_reference` always use `i2v` (anchored to extracted frame or 2-step i2i frame).
+    - `previous_frame` ALWAYS uses `i2v` (anchored directly to extracted final frame of preceding take).
     - Explicit manual override (`r2v` or `i2v`) is honored if the model supports it.
-    - Otherwise, multi-shot confrontation segments (>= 3 shots) on R2V-capable models default to `r2v`
-      when `generation_mode` is not pinned to `i2v`, so all characters/location/props stay locked across cuts.
+    - For `keyframe` AND `state_reference` segments on R2V-capable models (e.g. Omni 1.2 Flash, ref_cap >= 5):
+      * Multi-character (2+ characters) or multi-shot (2+ shots) confrontation/angle-change segments
+        default to `r2v` so every character stays 100% locked to their master character sheet across cuts
+        (preventing Flow I2V from inventing strangers for partially occluded/off-frame faces).
+      * Single-character, single-shot segments default to `i2v`.
     """
     spec = get_flow_video_spec(video_model)
-    if continuity_mode in ("previous_frame", "state_reference"):
+    if continuity_mode == "previous_frame":
         return "i2v"
     desired = (manual_override or segment.get("generation_mode") or "").strip().lower()
     if desired == "r2v":
         if not spec.get("supports_r2v", False):
             raise RuntimeError(
                 f"{segment.get('id', 'seg')}: 선택한 모델({spec['name']})은 R2V를 지원하지 않습니다. "
-                "I2V 모드로 전환하거나 Omni 1.2 Flash / Veo Fast를 선택해 주세요."
+                "I2V 모드로 전환하거나 Omni 1.2 Flash를 선택해 주세요."
             )
         return "r2v"
     if desired == "i2v":
         return "i2v"
 
-    # Automatic routing for `keyframe` continuity segments:
-    # 3+ micro-shots inside a single segment benefit strongly from multi-ref R2V (up to 7 refs on Omni)
     shots = segment.get("shots") or []
-    if spec.get("supports_r2v", False) and spec.get("ref_cap", 0) >= 5 and len(shots) >= 3:
-        return "r2v"
+    chars = list(dict.fromkeys(
+        list(segment.get("characters") or [])
+        + [cid for s in shots for cid in (s.get("characters") or [])]
+    ))
+    if spec.get("supports_r2v", False) and spec.get("ref_cap", 0) >= 5:
+        if len(chars) >= 2 or len(shots) >= 2:
+            return "r2v"
     return "i2v"
 
 
@@ -143,6 +173,81 @@ def select_flow_references(
     return selected
 
 
+def _is_silent_audio_text(audio_txt: str) -> bool:
+    low = (audio_txt or "").lower()
+    if not low.strip():
+        return True
+    if any(k in low for k in ("no speech", "none yet", "대사 없음", "무대사")):
+        return True
+    return not any(k in low for k in ("speaks", "says", "dialogue", "발화", "대사", "'", '"'))
+
+
+def _extract_audio_subrange(audio_txt: str, shot_range: Optional[Tuple[float, float]]) -> Optional[Tuple[float, float]]:
+    """Extract an explicit speech window from `shots[].audio` if it fits inside `shot_range`."""
+    if not audio_txt:
+        return None
+    # Patterns: "0.7s~2.6s", "0.7-2.6s", "starts at 3.4s and ends at 6.5s"
+    m = re.search(r"(\d+(?:\.\d+)?)\s*s?\s*(?:-|~|to|and\s+ends\s+at)\s*(\d+(?:\.\d+)?)\s*s?", audio_txt, re.IGNORECASE)
+    if not m:
+        return None
+    a, b = float(m.group(1)), float(m.group(2))
+    if b <= a:
+        return None
+    if shot_range is not None:
+        s0, s1 = shot_range
+        # Reject stale/misaligned timestamps outside the shot's actual time window
+        if a < s0 - 0.15 or b > s1 + 0.15:
+            return None
+    return (a, b)
+
+
+def _match_dialogue_to_shot_index(
+    d: Dict[str, Any],
+    idx: int,
+    shots: Sequence[Dict[str, Any]],
+    used_indices: set[int],
+) -> Optional[int]:
+    """Match a `dialogue[]` item to the shot that actually contains its speech."""
+    if not shots:
+        return None
+    # 1. Explicit shot label like "S3"
+    shot_ref = str(d.get("shot") or "").strip().upper()
+    m_shot = re.match(r"^S(\d+)$", shot_ref)
+    if m_shot:
+        si = int(m_shot.group(1)) - 1
+        if 0 <= si < len(shots):
+            return si
+
+    line = str(d.get("line") or d.get("text") or "").strip()
+    snippet = line[:10] if len(line) >= 6 else line
+    raw_speaker = str(d.get("character") or d.get("speaker") or "").strip()
+
+    # 2. Exact line snippet match in shots[].audio
+    if snippet:
+        for i, sh in enumerate(shots):
+            if snippet in str(sh.get("audio") or ""):
+                return i
+
+    # 3. Speaker match on a non-silent shot (prefer unused shot in order)
+    for prefer_unused in (True, False):
+        for i, sh in enumerate(shots):
+            if prefer_unused and i in used_indices:
+                continue
+            if _is_silent_audio_text(str(sh.get("audio") or "")):
+                continue
+            sh_chars = [str(c) for c in (sh.get("characters") or [])]
+            if raw_speaker and raw_speaker in sh_chars:
+                return i
+
+    # 4. Next non-silent unused shot
+    for i, sh in enumerate(shots):
+        if i not in used_indices and not _is_silent_audio_text(str(sh.get("audio") or "")):
+            return i
+
+    # 5. Fallback to positional index
+    return min(idx, len(shots) - 1)
+
+
 def _build_speech_window_lines(
     segment: Dict[str, Any],
     char_names: Dict[str, str],
@@ -157,7 +262,7 @@ def _build_speech_window_lines(
     dialogues = segment.get("dialogue") or []
     speaker_windows: Dict[str, List[Tuple[float, float]]] = {}
     dialogue_lines: List[str] = []
-    spoken_shot_labels: set[str] = set()
+    spoken_shot_indices: set[int] = set()
 
     for idx, d in enumerate(dialogues):
         if not isinstance(d, dict):
@@ -171,12 +276,26 @@ def _build_speech_window_lines(
         target = char_names.get(target_raw, target_raw)
         tone = str(d.get("tone") or d.get("delivery") or "").strip()
         voice = str(d.get("voice") or "").strip()
-        shot_label = str(d.get("shot") or f"S{min(idx + 1, max(len(shots), 1))}")
-        spoken_shot_labels.add(shot_label)
+
+        matched_idx = _match_dialogue_to_shot_index(d, idx, shots, spoken_shot_indices)
+        if matched_idx is not None:
+            spoken_shot_indices.add(matched_idx)
+            shot_label = f"S{matched_idx + 1}"
+            matched_shot = shots[matched_idx]
+        else:
+            shot_label = str(d.get("shot") or f"S{idx + 1}")
+            matched_shot = {}
 
         tr = _parse_time_range(d.get("time"))
-        if tr is None and idx < len(shots):
-            tr = _parse_time_range(shots[idx].get("time"))
+        if tr is None and matched_shot:
+            shot_tr = _parse_time_range(matched_shot.get("time"))
+            audio_sub = _extract_audio_subrange(str(matched_shot.get("audio") or ""), shot_tr)
+            if audio_sub is not None:
+                tr = audio_sub
+            elif shot_tr is not None:
+                s0, s1 = shot_tr
+                pad = min(0.3, max(0.0, (s1 - s0) * 0.1))
+                tr = (round(s0 + pad, 1), round(s1 - pad, 1)) if (s1 - s0) >= 1.2 else shot_tr
         time_str = f"{tr[0]:.1f}-{tr[1]:.1f}s" if tr else ""
         if tr:
             speaker_windows.setdefault(speaker, []).append(tr)
@@ -200,10 +319,9 @@ def _build_speech_window_lines(
         )
 
     silent_shots: List[str] = []
-    for i, s in enumerate(shots, 1):
-        label = f"S{i}"
-        audio_txt = str(s.get("audio") or "").lower()
-        if label not in spoken_shot_labels and not any(k in audio_txt for k in ("speaks", "says", "dialogue", "대사")):
+    for i, s in enumerate(shots):
+        label = f"S{i + 1}"
+        if i not in spoken_shot_indices and _is_silent_audio_text(str(s.get("audio") or "")):
             silent_shots.append(label)
 
     return window_lines, dialogue_lines, silent_shots
@@ -234,6 +352,22 @@ def _format_micro_shots(segment: Dict[str, Any], char_names: Dict[str, str]) -> 
     return lines
 
 
+def _replace_entity_ids_with_names(text: str, id_to_name: Dict[str, str]) -> str:
+    """Replace raw snake_case entity IDs (e.g. yoon_manager, chairman) with their exact display names."""
+    if not text or not id_to_name:
+        return text
+    out = text
+    # Sort longest ID first so partial overlaps never corrupt replacements
+    for eid in sorted(id_to_name.keys(), key=len, reverse=True):
+        name = id_to_name[eid]
+        if not eid or not name or eid == name:
+            continue
+        # Match whole identifier (including possessive forms like yoon_manager's / yoon_manager’s)
+        pattern = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(eid)}(?![A-Za-z0-9_])", re.IGNORECASE)
+        out = pattern.sub(name, out)
+    return out
+
+
 def _restrictions_block() -> str:
     return (
         "Restrictions:\n"
@@ -241,6 +375,12 @@ def _restrictions_block() -> str:
         "- No added sound effects: no whoosh, no boom, no impact hit, no riser.\n"
         "- Only diegetic sound: the characters' voices and the natural sounds of this place.\n"
         "- Background people never copy the face or hair of any image reference; each referenced character appears once, as themselves.\n"
+        "- Never swap, blend, or copy faces, ages, or hairstyles between different referenced characters; every named character must strictly match their own assigned Image reference.\n"
+        "- In over-the-shoulder (OTS) shots, the foreground shoulder character appears ONLY in the foreground and NEVER duplicated in the midground or background.\n"
+        "- Never flip characters' screen-left / screen-right territories across cuts inside the same scene; keep the camera strictly on one consistent side of the 180-degree axis.\n"
+        "- Respect real 3D room geometry and furniture contact: every seated character sits directly at the continuous table edge with the tabletop visibly before them—never place a character floating in an isolated chair without the table.\n"
+        "- Respect 3D front/back occlusion: when filming a character seated with their back to a rear wall (head seat), ONLY that rear wall/glass appears behind them; characters sitting or standing across the table remain in front of them (off-screen toward the camera), NEVER placed behind their back in the background.\n"
+        "- Never place an opposing character as a blurred background figure behind the speaker's back; keep opposing characters off-screen toward the camera or in separate clean single-person shots.\n"
         "- No words but the quoted lines, each only inside its own Audio window; outside them no one on screen speaks, whispers or mouths a word."
     )
 
@@ -253,22 +393,30 @@ def build_flow_breakdown_director_brief() -> str:
     """
     return (
         "\n[GOOGLE FLOW OMNI 1.2 FLASH HIGH-TENSION DIRECTOR RULES — MANDATORY]\n"
-        "1. Micro-Shot Density (2-4s cuts inside 10-15s segments): Pack 3 to 6 tight micro-shots per 10-15s confrontation segment. "
-        "Split long dialogue lines across 2 cuts (e.g. OTS onset -> low close-up handheld, or side profile -> extreme close-up brows-to-lips static). "
-        "Never repeat the same camera setup or movement in consecutive shots; alternate slow push in / handheld / static.\n"
-        "2. Mandatory Shot Fields (write into existing schema fields):\n"
+        "1. Universal 2-Tier 3D Spatial Lock (CRITICAL — WORKS FOR ANY LOCATION/GENRE):\n"
+        "   - TIER 1 (ONCE AT SCENE TOP in `first_state`): Define the space's fixed 3D arrangement (who faces whom, who sits/stands where relative to key furniture/landmarks) and lock ONE consistent camera-side axis (never flipping 180° head-on vs rear-on).\n"
+        "   - TIER 2 (NO PER-SHOT LEFT/RIGHT RE-SPECIFICATION inside `shots[]`): Inside individual multi-shots (S1, S2, S3), DO NOT re-specify characters' screen-left/screen-right positions or wall left/right directions per shot — conflicting per-shot left/right tags cause 3D teleportation! Instead, specify ONLY framing/cut-line, target/OTS subject, camera movement, eyeline target, and acting/dialogue so the multi-shot video model preserves coherent 3D geometry from Tier 1.\n"
+        "   - NO BLURRED OPPONENT BEHIND SPEAKER (CRITICAL): NEVER write 'blurred <opponent> in background' behind a speaker who faces them across a table/room! Opposing characters sit/stand OFF-SCREEN toward the camera—ONLY the real rear wall/glass/bookshelf appears behind the speaker. Putting an opponent in the background causes impossible back-to-front teleportation on the very next cut.\n"
+        "   - PREFER 1-PERSON CLOSE-UP PING-PONG OVER LONG-TABLE 3-PERSON OTS: After 1 opening wide establishment shot in a location, avoid cramming 3 people across a long table into one narrow 9:16 OTS shot (which shrinks table length). Cut cleanly between isolated 1-person close-ups/profiles (against their own rear wall) and close evidence inserts.\n"
+        "   - TABLE-CONTACT RULE: Seated characters always sit directly at the continuous table edge (no floating chairs).\n"
+        "2. Character Name Consistency, Anti-Face-Swap & No OTS Self-Duplication (CRITICAL):\n"
+        "   - In `first_state`, `shots[].camera`, `shots[].visual`, `shots[].audio`, and `exit_state`, ALWAYS refer to characters by their exact Korean display name from the bible (e.g. 소연, 윤팀장, 회장) — NEVER raw English snake_case IDs like `yoon_manager` or `chairman` (IDs belong only in `characters[]` and `speaker`).\n"
+        "   - Whenever 2+ same-gender characters appear in the same segment, explicitly include a distinguishing age/hair cue (e.g. '60대 후반 백발의 회장' vs '40대 검은 머리의 윤팀장').\n"
+        "   - NO OTS SELF-DUPLICATION: In an over-the-shoulder shot (`over X's shoulder`), character X exists ONLY as the blurred foreground shoulder/back-of-head — NEVER also describe X seated or standing in the midground/background.\n"
+        "3. Tight Short-Form Duration Budget & Zero Dead-Air Pacing (CRITICAL):\n"
+        "   - Zero dead air! Calculate duration tightly from real Korean drama speech speed (~8 non-space Korean chars/sec) with minimal 0.2-0.3s lead-in and 0.2-0.4s tail (e.g. 30-45 non-space chars -> 5-7s; 46-65 chars -> 7-9s; 66-85 chars -> 9-11s). NEVER pad segments with extra breathing room or 2-5 seconds of empty tail!\n"
+        "   - HARD CAP ON SILENT SHOTS: Avoid standalone silent reaction shots in dialogue segments; if an evidence insert is essential, cap it at 1.0s max (NEVER 2-5s of silence). The final spoken line should end right near the clip end (0.2-0.5s before end, with zero wasted tail).\n"
+        "   - EXACT PER-SHOT SPEECH TIMING: Inside `shots[].audio`, every speech onset/offset timestamp MUST fall strictly inside that shot's own `shots[].time` window (e.g. inside `0-5s`, write `0.2s~4.7s`). Pack 2 to 4 tight micro-shots (1-4.5s each) per segment and alternate camera movement.\n"
+        "4. Mandatory Shot Fields (write into existing schema fields):\n"
         "   - `light_audio`: Name this place's exact practical light sources, lit vs dim areas, contrast/palette, and diegetic ambient sound (zero music).\n"
-        "   - `shots[].camera`: Include anatomical cut-line (e.g. 'cut at the collarbones', 'brows to lips', 'over X shoulder'), "
-        "exact physical camera position anchored to a room landmark, and movement.\n"
-        "   - `shots[].visual`: Specify 3-tier depth (foreground/midground/background), lens-relative eyeline vector (e.g. 'eyes passing just right of the lens, level'), "
-        "micro-action/breathing, and strict background isolation (e.g. 'only blurred frosted glass behind him'). Never write frozen tableaus.\n"
+        "   - `shots[].camera`: Include anatomical cut-line (e.g. 'cut at the collarbones', 'brows to lips', 'over X shoulder'), exact room-landmark camera position on the locked 180-degree side, and movement.\n"
+        "   - `shots[].visual`: Specify 3-tier depth, lens-relative eyeline vector, micro-action/breathing, and strict background isolation. Never write frozen tableaus.\n"
         "   - `shots[].audio`: Exact speech onset/offset window with >=0.5s buffer before/after and no speech ending within 0.3s of clip end.\n"
-        "   - `first_state`: Opening physical blocking in paces/body-widths + active mid-motion start + 180-degree camera-side lock.\n"
-        "   - `states`: Record every visible character's posture, left/right hand prop contact, and clothing for 2-step state_reference handoff.\n"
+        "   - `first_state`: Opening physical blocking matching the locked scene map + active mid-motion start + 180-degree camera-side lock.\n"
+        "   - `states`: Record every visible character's posture, left/right hand prop contact, and clothing.\n"
         "   - `must_hit`: Include each character's psychological dramatic objective in the scene.\n"
-        "3. Consistency & R2V/I2V Safety:\n"
-        "   - Keep duration strictly integer 3-15s (Omni 1.2 Flash). Limit 3+ person wide shots to the opening establishment shot; keep dialogue/reaction shots to 1-2 people.\n"
-        "   - For I2V-style single/two-shot segments, do NOT have a new character walk in from off-screen mid-clip; cut to a new segment or pack multi-shot confrontations (3+ shots) into one R2V-friendly segment with <=7 total assets (1 location + <=4 characters + <=2 props).\n"
+        "5. Consistency & R2V/I2V Safety:\n"
+        "   - Keep duration strictly integer 3-15s (Omni 1.2 Flash). Keep total distinct assets per segment <=7 (1 location + <=4 characters + <=2 props) so multi-character segments run cleanly in R2V.\n"
         "   - Background extras must never copy any main character's face or hair.\n"
     )
 
@@ -292,6 +440,17 @@ def build_flow_video_prompt(
     scene_meta = {s["id"]: s for s in bible.get("scenes", []) if isinstance(s, dict) and s.get("id")}
     prop_meta = {p["id"]: p for p in bible.get("props", []) if isinstance(p, dict) and p.get("id")}
     char_names = {cid: c.get("name", cid) for cid, c in char_meta.items()}
+    all_entity_names: Dict[str, str] = {}
+    all_entity_names.update(char_names)
+    for sid, s in scene_meta.items():
+        if s.get("name"):
+            all_entity_names[sid] = str(s["name"])
+    for pid, p in prop_meta.items():
+        if p.get("name"):
+            all_entity_names[pid] = str(p["name"])
+
+    def _norm(text: str) -> str:
+        return _replace_entity_ids_with_names(text, all_entity_names)
 
     blocks: List[str] = [
         "9:16",
@@ -323,10 +482,20 @@ def build_flow_video_prompt(
             if kind == "location":
                 ref_lines.append(f"Image reference {idx} (location {name}): {name}, the set 100% as in the reference.")
             elif kind == "character":
-                extra = (char_meta.get(rid) or {}).get("height_note") or (char_meta.get(rid) or {}).get("look") or ""
-                suffix = f"; {extra}" if extra else ""
+                cmeta = char_meta.get(rid) or {}
+                appearance = str(cmeta.get("appearance") or "").strip()
+                look = str(cmeta.get("height_note") or cmeta.get("look") or "").strip()
+                details = "; ".join(p for p in [appearance, look] if p)
+                suffix = f"; {details}" if details else ""
                 ref_lines.append(
                     f"Image reference {idx} (character {name}): {name}, face, hair, body and clothes 100% as in the reference{suffix}."
+                )
+            elif kind == "blocking_anchor":
+                ref_lines.append(
+                    f"Image reference {idx} (spatial blocking & seating anchor from preceding shot in {name}): "
+                    "Preserve the exact 3D seating/standing positions, who sits vs stands on each side of the table, "
+                    "furniture layout, and lighting shown in this anchor frame while filming the newly requested camera angles "
+                    "(do NOT copy its exact camera framing)."
                 )
             else:
                 pdesc = (prop_meta.get(rid) or {}).get("description", "")
@@ -366,11 +535,11 @@ def build_flow_video_prompt(
     blocks.append(" ".join(p for p in [cast_block, spatial_line, axis_line, "Eyelines never at the camera."] if p))
 
     # 4. Opening Physical Blocking Snapshot & Continuity Context
-    opening = segment.get("first_state") or ""
+    opening = _norm(str(segment.get("first_state") or ""))
     if opening:
         blocks.append(f"Opening state: {opening}")
     if continuity_context:
-        blocks.append(continuity_context.strip())
+        blocks.append(_norm(continuity_context.strip()))
 
     # 5. Mathematical Speech Windowing
     window_lines, dialogue_lines, silent_shots = _build_speech_window_lines(segment, char_names)
@@ -380,7 +549,7 @@ def build_flow_video_prompt(
     # 6. Psychological Dramatic Objectives
     objectives = segment.get("objectives") or {}
     if isinstance(objectives, dict) and objectives:
-        obj_lines = [f"{char_names.get(k, k)} is out to {v}" for k, v in objectives.items() if v]
+        obj_lines = [f"{char_names.get(k, k)} is out to {_norm(str(v))}" for k, v in objectives.items() if v]
         if obj_lines:
             blocks.append("\n".join(obj_lines))
 
@@ -389,11 +558,11 @@ def build_flow_video_prompt(
     blocks.append(f"Pace: {pace}")
 
     # 8. Micro-Shot Sequence (S1..SN)
-    shot_lines = _format_micro_shots(segment, char_names)
+    shot_lines = [_norm(line) for line in _format_micro_shots(segment, char_names)]
     if shot_lines:
         blocks.append("\n".join(shot_lines))
 
-    exit_state = segment.get("exit_state") or ""
+    exit_state = _norm(str(segment.get("exit_state") or ""))
     if exit_state:
         blocks.append(
             f"Ending living motion: {exit_state} "

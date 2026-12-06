@@ -39,6 +39,7 @@ from pipeline.providers.flow_client import (
     build_image_upscale_cmd,
     build_r2v_cmd,
     build_t2i_cmd,
+    classify_flow_error,
     ensure_flow_project,
     extract_media_id,
     run_flow_cmd,
@@ -47,6 +48,7 @@ from pipeline.providers.flow_prompt_builder import (
     build_flow_state_ref_i2i_prompt,
     build_flow_video_prompt,
     recommend_segment_generation_mode,
+    score_shot_for_blocking,
     select_flow_references,
 )
 
@@ -115,8 +117,8 @@ def save_flow_generation_modes(
     return current
 
 
-def _maybe_remove_watermark(video_path: Path, log_fn: Optional[Callable[[str], None]] = None) -> None:
-    """Optional post-processing using the installed `cut-mark` script if available."""
+def _maybe_remove_watermark(media_path: Path, log_fn: Optional[Callable[[str], None]] = None) -> None:
+    """Optional post-processing using the installed `cut-mark` script (supports both video and image)."""
     cut_mark_script = Path.home() / ".gemini" / "config" / "skills" / "cut-mark" / "scripts" / "remove_watermark.py"
     if not cut_mark_script.is_file():
         if log_fn:
@@ -125,31 +127,158 @@ def _maybe_remove_watermark(video_path: Path, log_fn: Optional[Callable[[str], N
     import subprocess
     import sys
 
-    backup_path = video_path.with_suffix(".raw.mp4")
+    ext = media_path.suffix or ".mp4"
+    backup_path = media_path.with_suffix(f".raw{ext}")
     if not backup_path.exists():
-        shutil.copy2(video_path, backup_path)
-    tmp_out = video_path.with_suffix(".clean.mp4")
+        shutil.copy2(media_path, backup_path)
+    tmp_out = media_path.with_suffix(f".clean{ext}")
     res = subprocess.run(
-        [sys.executable, str(cut_mark_script), str(video_path), "-o", str(tmp_out)],
+        [sys.executable, str(cut_mark_script), str(media_path), "-o", str(tmp_out)],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
     )
     if res.returncode == 0 and tmp_out.is_file() and tmp_out.stat().st_size > 0:
-        os.replace(tmp_out, video_path)
+        os.replace(tmp_out, media_path)
         if log_fn:
-            log_fn(f"✨ {video_path.name} Flow 워터마크 제거 완료 (원본 보존: {backup_path.name})")
+            log_fn(f"✨ {media_path.name} Flow 워터마크 제거 완료 (원본 보존: {backup_path.name})")
     else:
         if tmp_out.exists():
             tmp_out.unlink()
         if log_fn:
-            log_fn(f"⚠️ {video_path.name} 워터마크 제거 실패 — 원본 영상을 유지합니다.")
+            log_fn(f"⚠️ {media_path.name} 워터마크 제거 실패 — 원본 파일을 유지합니다.")
 
 
 def _normalize_saved_png(path: Path) -> None:
     with Image.open(path) as img:
         img.load()
         img.convert("RGB").save(path, format="PNG")
+
+
+def _image_sharpness_score(path: Path) -> float:
+    """Compute a fast edge-energy sharpness score using Pillow (returns 0.0 for black/flat frames)."""
+    from PIL import ImageFilter, ImageStat
+    try:
+        with Image.open(path) as img:
+            gray = img.convert("L")
+            base_std = ImageStat.Stat(gray).stddev[0]
+            if base_std < 10.0:
+                return 0.0
+            edges = gray.filter(ImageFilter.FIND_EDGES)
+            return float(ImageStat.Stat(edges).var[0])
+    except Exception:
+        return 0.0
+
+
+def extract_best_blocking_anchor(
+    project_dir: Union[str, Path],
+    episode_id: str,
+    segments: List[Dict[str, Any]],
+    current_index: int,
+    *,
+    log_fn: Optional[Callable[[str], None]] = None,
+) -> Optional[Path]:
+    """
+    Find the highest-scoring wide/multi-character shot among preceding completed takes
+    in the SAME location (1-person close-ups score 0 and are strictly excluded),
+    extract 3 midpoint candidate frames via ffmpeg, and keep the sharpest frame
+    as `keyframes/blocking_anchors/<location>.png`.
+    """
+    import re
+    import subprocess
+    from pipeline.common import resolve_binary
+
+    if current_index <= 0:
+        return None
+    curr_loc = segments[current_index].get("location")
+    if not curr_loc:
+        return None
+
+    ep_dir = Path(project_dir) / "episodes" / episode_id
+    takes_dir = ep_dir / "takes"
+    best: Optional[Tuple[int, int, Path, float, float]] = None  # (score, seg_idx, take_path, t_start, t_end)
+
+    for prev_idx in range(current_index - 1, -1, -1):
+        prev_seg = segments[prev_idx]
+        if prev_seg.get("location") != curr_loc:
+            continue
+        take_path = takes_dir / f"{prev_seg['id']}_take01.mp4"
+        if not take_path.is_file() or take_path.stat().st_size == 0:
+            continue
+        seg_dur = float(prev_seg.get("duration") or 8.0)
+        for shot in prev_seg.get("shots") or []:
+            score = score_shot_for_blocking(shot)
+            if score < 15:
+                continue
+            m = re.search(r"(\d+(?:\.\d+)?)\s*[-~–]\s*(\d+(?:\.\d+)?)", str(shot.get("time") or ""))
+            t0 = float(m.group(1)) if m else 0.0
+            t1 = float(m.group(2)) if m else seg_dur
+            t1 = min(t1, seg_dur)
+            if t1 <= t0 + 0.4:
+                continue
+            cand = (score, prev_idx, take_path, t0, t1)
+            if best is None or (cand[0], cand[1]) > (best[0], best[1]):
+                best = cand
+
+    if best is None:
+        return None
+
+    score, src_idx, take_path, t0, t1 = best
+    out_dir = ensure_dir(ep_dir / "keyframes" / "blocking_anchors")
+    anchor_path = out_dir / f"{curr_loc}.png"
+    manifest_path = out_dir / f"{curr_loc}.json"
+    src_hash = _file_sha256(take_path)
+    if anchor_path.is_file() and anchor_path.stat().st_size > 0 and manifest_path.is_file():
+        try:
+            meta = read_json(manifest_path)
+            if meta.get("source_sha256") == src_hash and meta.get("score") == score:
+                return anchor_path
+        except Exception:
+            pass
+
+    # Sample 3 interior timestamps avoiding 0.5s transition blur at shot edges
+    pad = min(0.5, (t1 - t0) * 0.2)
+    span_start, span_end = t0 + pad, max(t0 + pad + 0.1, t1 - pad)
+    sample_times = [
+        span_start + (span_end - span_start) * frac
+        for frac in (0.25, 0.5, 0.75)
+    ]
+
+    ffmpeg_bin = resolve_binary("ffmpeg")
+    best_frame: Optional[Tuple[float, Path]] = None
+    tmp_files: List[Path] = []
+    try:
+        for i, ts in enumerate(sample_times):
+            tmp_p = out_dir / f"_cand_{curr_loc}_{i}.png"
+            tmp_files.append(tmp_p)
+            res = subprocess.run(
+                [ffmpeg_bin, "-y", "-ss", f"{ts:.2f}", "-i", str(take_path), "-vframes", "1", str(tmp_p)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            if res.returncode == 0 and tmp_p.is_file() and tmp_p.stat().st_size > 0:
+                sharp = _image_sharpness_score(tmp_p)
+                if sharp > 0 and (best_frame is None or sharp > best_frame[0]):
+                    best_frame = (sharp, tmp_p)
+        if best_frame is None:
+            return None
+        _normalize_saved_png(best_frame[1])
+        os.replace(best_frame[1], anchor_path)
+        write_json(manifest_path, {
+            "location": curr_loc,
+            "source_segment": segments[src_idx]["id"],
+            "source_sha256": src_hash,
+            "score": score,
+            "sharpness": round(best_frame[0], 2),
+        })
+        if log_fn:
+            log_fn(f"🧭 공간 배치 앵커 자동 추출 완료: {segments[src_idx]['id']} ({t0:.1f}~{t1:.1f}s, score={score}) → {anchor_path.name}")
+        return anchor_path
+    finally:
+        for tp in tmp_files:
+            if tp.exists():
+                tp.unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +376,8 @@ def run_flow_stage2_assets(
                 shutil.rmtree(up_dir, ignore_errors=True)
 
             _normalize_saved_png(tmp_path)
+            if bool(settings.get("remove_watermark", True)):
+                _maybe_remove_watermark(tmp_path, log_fn=log_fn)
             if cat == "characters":
                 character_sheet_pending_path(target_path).write_text("pending", encoding="utf-8")
             os.replace(tmp_path, target_path)
@@ -327,8 +458,10 @@ def run_flow_single_keyframe(
         )
     res = run_flow_cmd(cmd, profile=profile, jitter_seconds=jitter, log_fn=log_fn)
     if res["returncode"] != 0 or not target_kf_path.is_file() or target_kf_path.stat().st_size == 0:
-        raise RuntimeError(f"{segment_id} Flow 키프레임 생성 실패: {res['stdout'].strip() or res['returncode']}")
+        raise RuntimeError(f"{segment_id} Flow 키프레임 생성 실패: {classify_flow_error(res['stdout'], res['returncode'])}")
     _normalize_saved_png(target_kf_path)
+    if bool(settings.get("remove_watermark", True)):
+        _maybe_remove_watermark(target_kf_path, log_fn=log_fn)
     return target_kf_path
 
 
@@ -475,8 +608,10 @@ def render_flow_state_reference_image(
     )
     res = run_flow_cmd(cmd, profile=profile, jitter_seconds=jitter, log_fn=log_fn)
     if res["returncode"] != 0 or not target.is_file() or target.stat().st_size == 0:
-        raise RuntimeError(f"{seg_id} Flow 상태 합성 이미지 생성 실패: {res['stdout'].strip() or res['returncode']}")
+        raise RuntimeError(f"{seg_id} Flow 상태 합성 이미지 생성 실패: {classify_flow_error(res['stdout'], res['returncode'])}")
     _normalize_saved_png(target)
+    if bool(load_provider_settings(proj_dir).get("remove_watermark", True)):
+        _maybe_remove_watermark(target, log_fn=log_fn)
     write_json(manifest, {
         "fingerprint": fingerprint,
         "previous_segment_id": previous_id,
@@ -530,7 +665,17 @@ def run_flow_single_take(
     target_take = takes_dir / f"{segment_id}_take01.mp4"
 
     if g_mode == "r2v":
-        refs_meta = select_flow_references(proj_dir, segment, max_refs=vid_spec["ref_cap"], prefer_single_sheet_per_char=True)
+        blocking_anchor = extract_best_blocking_anchor(proj_dir, episode_id, segments, seg_index, log_fn=log_fn)
+        base_ref_cap = vid_spec["ref_cap"] - (1 if blocking_anchor else 0)
+        refs_meta = select_flow_references(proj_dir, segment, max_refs=max(1, base_ref_cap), prefer_single_sheet_per_char=True)
+        if blocking_anchor and len(refs_meta) < vid_spec["ref_cap"]:
+            loc_id = str(segment.get("location") or "scene")
+            refs_meta.append({
+                "kind": "blocking_anchor",
+                "id": loc_id,
+                "name": loc_id,
+                "path": blocking_anchor,
+            })
         if not refs_meta:
             raise RuntimeError(f"{segment_id}: R2V 생성에 필요한 마스터 에셋 레퍼런스가 없습니다. 2단계 마스터 시트를 먼저 생성해 주세요.")
         prompt = build_flow_video_prompt(
@@ -588,7 +733,7 @@ def run_flow_single_take(
 
     res = run_flow_cmd(cmd, profile=profile, jitter_seconds=jitter, timeout=1200, log_fn=log_fn)
     if res["returncode"] != 0 or not target_take.is_file() or target_take.stat().st_size == 0:
-        raise RuntimeError(f"{segment_id} Flow 영상 생성 실패: {res['stdout'].strip() or res['returncode']}")
+        raise RuntimeError(f"{segment_id} Flow 영상 생성 실패: {classify_flow_error(res['stdout'], res['returncode'])}")
 
     if remove_wm:
         _maybe_remove_watermark(target_take, log_fn=log_fn)
