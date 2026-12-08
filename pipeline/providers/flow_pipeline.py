@@ -425,7 +425,7 @@ def run_flow_single_keyframe(
     jitter = float(settings.get("jitter_seconds", 2.5))
     img_spec = get_flow_image_spec(image_model)
 
-    validate_master_assets(proj_dir)
+    validate_master_assets(proj_dir, episode_id=episode_id)
     flow_project_id = ensure_flow_project(proj_dir, project_name, profile=profile, log_fn=log_fn)
     tasks = prepare_keyframe_tasks(proj_dir, episode_id)
     task = next((t for t in tasks if t.get("segment_id") == segment_id), None)
@@ -477,7 +477,7 @@ def run_flow_stage4_keyframes(
     progress_fn: Optional[Callable[[int, str], None]] = None,
 ) -> Dict[str, Any]:
     proj_dir = Path(project_dir)
-    validate_master_assets(proj_dir)
+    validate_master_assets(proj_dir, episode_id=episode_id)
     plan = ensure_continuity_plan(proj_dir, episode_id, log_fn=log_fn)
     continuity_modes = load_continuity_modes(proj_dir, episode_id)
     gen_modes = load_flow_generation_modes(proj_dir, episode_id)

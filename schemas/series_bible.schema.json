@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "drama-cli/series/series-bible",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "title",
+    "logline",
+    "genre_engine",
+    "episode_count",
+    "target_duration",
+    "series_engine",
+    "season_arc",
+    "characters",
+    "scenes",
+    "props",
+    "plot_threads",
+    "episode_outlines"
+  ],
+  "properties": {
+    "title": { "type": "string", "minLength": 1 },
+    "logline": { "type": "string", "minLength": 1 },
+    "tone": { "type": "string" },
+    "genre_engine": { "type": "string", "minLength": 1 },
+    "hook_type": { "type": "string" },
+    "episode_count": { "type": "integer", "minimum": 5, "maximum": 30 },
+    "target_duration": { "type": "integer", "minimum": 30, "maximum": 150 },
+    "series_engine": {
+      "type": "object",
+      "required": ["premise_concept", "central_conflict", "debatable_theme", "central_question", "story_pattern", "ending_anchor"],
+      "properties": {
+        "premise_concept": { "type": "string", "minLength": 1 },
+        "central_conflict": { "type": "string", "minLength": 1 },
+        "debatable_theme": { "type": "string", "minLength": 1 },
+        "central_question": { "type": "string", "minLength": 1 },
+        "story_pattern": { "type": "string", "minLength": 1 },
+        "ending_anchor": { "type": "string", "minLength": 1 }
+      }
+    },
+    "season_arc": {
+      "type": "object",
+      "required": ["act1_setup", "act2_escalation", "midpoint_reversal", "act3_climax", "resolution"],
+      "properties": {
+        "act1_setup": { "type": "string", "minLength": 1 },
+        "act2_escalation": { "type": "string", "minLength": 1 },
+        "midpoint_reversal": { "type": "string", "minLength": 1 },
+        "act3_climax": { "type": "string", "minLength": 1 },
+        "resolution": { "type": "string", "minLength": 1 }
+      }
+    },
+    "characters": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "role", "personality", "appearance", "voice", "look"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "name": { "type": "string", "minLength": 1 },
+          "aliases": { "type": "array", "items": { "type": "string" } },
+          "role": { "type": "string" },
+          "personality": { "type": "string" },
+          "appearance": { "type": "string" },
+          "voice": { "type": "string" },
+          "look": { "type": "string" },
+          "observable": { "type": "boolean" },
+          "surface_vs_crack": { "type": "string" },
+          "landmine": { "type": "string" },
+          "landmine_ep": { "type": "string", "pattern": "^EP[0-9]{3}$" },
+          "speech_style": { "type": "string" },
+          "appears_in": { "type": "array", "items": { "type": "string", "pattern": "^EP[0-9]{3}$" } },
+          "variants": { "type": "object" }
+        }
+      }
+    },
+    "scenes": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "description", "setting"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "name": { "type": "string", "minLength": 1 },
+          "description": { "type": "string" },
+          "setting": { "type": "string", "enum": ["interior", "exterior"] },
+          "time": { "type": "string", "enum": ["Day", "Night"] },
+          "appears_in": { "type": "array", "items": { "type": "string", "pattern": "^EP[0-9]{3}$" } },
+          "variants": { "type": "object" }
+        }
+      }
+    },
+    "props": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "description"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "name": { "type": "string", "minLength": 1 },
+          "description": { "type": "string" },
+          "symbolic_meaning": { "type": "string" },
+          "appears_in": { "type": "array", "items": { "type": "string", "pattern": "^EP[0-9]{3}$" } },
+          "variants": { "type": "object" }
+        }
+      }
+    },
+    "plot_threads": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "description", "planted_ep", "payoff_ep"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^T[0-9]{2,3}$" },
+          "title": { "type": "string", "minLength": 1 },
+          "description": { "type": "string" },
+          "planted_ep": { "type": "string", "pattern": "^EP[0-9]{3}$" },
+          "escalated_eps": { "type": "array", "items": { "type": "string", "pattern": "^EP[0-9]{3}$" } },
+          "payoff_ep": { "type": "string", "pattern": "^EP[0-9]{3}$" },
+          "debt_note": { "type": "string" }
+        }
+      }
+    },
+    "episode_outlines": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 30,
+      "items": {
+        "type": "object",
+        "required": [
+          "episode_id",
+          "title",
+          "summary",
+          "opening_hook",
+          "goal",
+          "conflict",
+          "turn",
+          "phase_result",
+          "cliffhanger",
+          "cliffhanger_type",
+          "emotional_intensity",
+          "realism_anchor",
+          "handoff_state",
+          "characters",
+          "locations"
+        ],
+        "properties": {
+          "episode_id": { "type": "string", "pattern": "^EP[0-9]{3}$" },
+          "title": { "type": "string", "minLength": 1 },
+          "summary": { "type": "string", "minLength": 1 },
+          "opening_hook": { "type": "string", "minLength": 1 },
+          "goal": { "type": "string", "minLength": 1 },
+          "conflict": { "type": "string", "minLength": 1 },
+          "turn": { "type": "string", "minLength": 1 },
+          "phase_result": { "type": "string", "minLength": 1 },
+          "cliffhanger": { "type": "string", "minLength": 1 },
+          "cliffhanger_type": { "type": "string", "enum": ["Hard", "Soft", "Finale"] },
+          "information_tool": { "type": "string", "enum": ["dramatic_irony", "surprise", "mystery", "suspense"] },
+          "emotional_intensity": { "type": "number", "minimum": 1, "maximum": 10 },
+          "realism_anchor": { "type": "string", "minLength": 1 },
+          "tone_color": { "type": "string" },
+          "handoff_state": { "type": "string", "minLength": 1 },
+          "debt_created": { "type": "string" },
+          "threads_planted": { "type": "array", "items": { "type": "string" } },
+          "threads_escalated": { "type": "array", "items": { "type": "string" } },
+          "threads_paid_off": { "type": "array", "items": { "type": "string" } },
+          "characters": { "type": "array", "items": { "type": "string" } },
+          "locations": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}
+

@@ -61,6 +61,31 @@ from pipeline.providers.flow_pipeline import (
     save_flow_generation_modes,
 )
 from pipeline.providers.flow_prompt_builder import recommend_segment_generation_mode
+from pipeline.project_meta import (
+    CONTINUITY_LEDGER_FILE,
+    GLOBAL_REVIEW_FILE,
+    SERIES_BIBLE_FILE,
+    SERIES_PROPOSALS_FILE,
+    STORY_BLUEPRINT_FILE,
+    episode_id_for,
+    episode_index_of,
+    is_series_project,
+    list_projects_with_meta,
+    load_project_meta,
+    resolve_episode_screenplay_path,
+    save_project_meta,
+)
+from pipeline.series_engine import (
+    confirm_series_proposal,
+    draft_episode,
+    draft_episodes_batch,
+    generate_series_proposals,
+    refine_series_proposals,
+    run_global_boundary_review,
+)
+from pipeline.series_memory import sync_series_bible_to_production_bible
+from pipeline.series_review import summarize_series_health
+from pipeline.common import validate_json
 
 PORT = 8899
 BASE_DIR = Path(__file__).resolve().parent
@@ -171,9 +196,13 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if path == "/api/projects":
             self.send_json_response(self.get_projects())
             return
+        elif path == "/api/projects_meta":
+            self.send_json_response(list_projects_with_meta(OUTPUTS_DIR))
+            return
         elif path == "/api/project_data":
             project = query.get("project", ["sample_drama"])[0]
-            self.send_json_response(self.get_project_data(project))
+            episode = query.get("episode", ["EP001"])[0] or "EP001"
+            self.send_json_response(self.get_project_data(project, episode_id=episode))
             return
         elif path == "/api/models":
             self.send_json_response(self.get_available_models())
@@ -264,29 +293,55 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             if not project_name:
                 self.send_json_response({"success": False, "error": "Invalid name"}, status=400)
                 return
+            project_type = str(body.get("project_type") or "oneshot").strip().lower()
+            if project_type not in ("oneshot", "series"):
+                self.send_json_response({"success": False, "error": "project_type은 oneshot 또는 series만 허용됩니다."}, status=400)
+                return
             p_dir = OUTPUTS_DIR / project_name
             try:
                 p_dir.mkdir(parents=False, exist_ok=False)
             except FileExistsError:
                 self.send_json_response({"success": False, "error": "같은 이름의 프로젝트가 이미 있습니다. 다른 이름을 사용해 주세요."}, status=409)
                 return
-            (p_dir / "screenplay.fountain").write_text("Title: New Short Drama\n\nEXT. STREET - NIGHT\n\n", encoding="utf-8")
-            self.send_json_response({"success": True, "project": project_name})
+            if project_type == "series":
+                meta = save_project_meta(p_dir, {
+                    "project_type": "series",
+                    "episode_count": body.get("episode_count", 8),
+                    "target_duration": body.get("target_duration", 75),
+                    "genre_preset": body.get("genre_preset", "custom"),
+                    "visual_style": body.get("visual_style", "korean_realistic"),
+                    "entry_mode": body.get("entry_mode", "ideation"),
+                    "base_project": body.get("base_project"),
+                    "inheritance_mode": body.get("inheritance_mode", "blueprint"),
+                })
+                ensure_dir(p_dir / "episodes")
+                self.send_json_response({"success": True, "project": project_name, "project_meta": meta})
+            else:
+                if body.get("visual_style") and body.get("visual_style") != "korean_realistic":
+                    save_project_meta(p_dir, {"project_type": "oneshot", "visual_style": body.get("visual_style")})
+                (p_dir / "screenplay.fountain").write_text("Title: New Short Drama\n\nEXT. STREET - NIGHT\n\n", encoding="utf-8")
+                self.send_json_response({"success": True, "project": project_name, "project_meta": load_project_meta(p_dir)})
             return
 
         elif path == "/api/save_screenplay":
             project = body.get("project")
+            episode = str(body.get("episode") or "EP001").strip().upper()
             content = body.get("content", "")
             p_dir = OUTPUTS_DIR / project
             if p_dir.exists():
-                screenplay = p_dir / "screenplay.fountain"
+                if is_series_project(p_dir):
+                    ep_dir = ensure_dir(p_dir / "episodes" / episode)
+                    screenplay = ep_dir / "screenplay.fountain"
+                    backup_dir = ensure_dir(ep_dir / ".screenplay_backups")
+                else:
+                    screenplay = p_dir / "screenplay.fountain"
+                    backup_dir = ensure_dir(p_dir / ".screenplay_backups")
                 if screenplay.exists():
                     previous = screenplay.read_text(encoding="utf-8")
                     if previous != content:
-                        backup_dir = ensure_dir(p_dir / ".screenplay_backups")
                         (backup_dir / f"screenplay_{time.time_ns()}.fountain").write_text(previous, encoding="utf-8")
                 screenplay.write_text(content, encoding="utf-8")
-                self.send_json_response({"success": True})
+                self.send_json_response({"success": True, "episode": episode})
             else:
                 self.send_json_response({"success": False, "error": "Project not found"}, status=404)
             return
@@ -442,10 +497,11 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
         elif path == "/api/continuity":
             project = body.get("project", "")
+            episode = str(body.get("episode") or "EP001").strip().upper()
             segment_id = body.get("segment_id", "")
             mode = body.get("mode")
             proj_dir = OUTPUTS_DIR / project
-            breakdown_file = proj_dir / "episodes" / "EP001" / "breakdown.json"
+            breakdown_file = proj_dir / "episodes" / episode / "breakdown.json"
             try:
                 segments = read_json(breakdown_file).get("segments", [])
                 ids = [seg.get("id") for seg in segments]
@@ -453,12 +509,12 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     raise ValueError("연결할 이전 장면이 없습니다.")
                 if mode not in ("auto", "keyframe", "previous_frame", "state_reference"):
                     raise ValueError("연결 방식이 올바르지 않습니다.")
-                modes = load_continuity_modes(proj_dir, "EP001")
+                modes = load_continuity_modes(proj_dir, episode)
                 if mode == "auto":
                     modes.pop(segment_id, None)
                 else:
                     modes[segment_id] = mode
-                save_continuity_modes(proj_dir, "EP001", modes)
+                save_continuity_modes(proj_dir, episode, modes)
                 self.send_json_response({"success": True})
             except Exception as e:
                 self.send_json_response({"success": False, "error": str(e)})
@@ -485,17 +541,19 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
         elif path == "/api/flow_generation_mode":
             project = body.get("project")
+            episode = str(body.get("episode") or "EP001").strip().upper()
             segment_id = body.get("segment_id")
             mode = body.get("mode")
             if not project or not segment_id:
                 self.send_json_response({"success": False, "error": "project와 segment_id가 필요합니다."}, status=400)
                 return
-            modes = save_flow_generation_modes(OUTPUTS_DIR / project, "EP001", {segment_id: mode})
+            modes = save_flow_generation_modes(OUTPUTS_DIR / project, episode, {segment_id: mode})
             self.send_json_response({"success": True, "flow_generation_modes": modes})
             return
 
         elif path == "/api/run_stage":
             project = body.get("project")
+            episode = str(body.get("episode") or "EP001").strip().upper()
             stage = str(body.get("stage"))
             model = body.get("model")
             image_model = body.get("image_model")
@@ -509,23 +567,24 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             skip_existing = bool(body.get("skip_existing", False))
             threading.Thread(
                 target=self.execute_stage_task,
-                args=(project, stage, model, skip_existing, effective_img, video_model),
+                args=(project, stage, model, skip_existing, effective_img, video_model, episode),
                 daemon=True,
             ).start()
             mode_label = " (미생성 항목만 이어하기)" if skip_existing else ""
-            self.send_json_response({"success": True, "message": f"Stage {stage} execution queued{mode_label}"})
+            self.send_json_response({"success": True, "message": f"Stage {stage} ({episode}) execution queued{mode_label}"})
             return
 
         elif path == "/api/run_auto_pipeline":
             project = body.get("project")
+            episode = str(body.get("episode") or "EP001").strip().upper()
             img_model = body.get("img_model")
             vid_model = body.get("vid_model")
             _, pair_err = validate_provider_pair(vid_model, img_model)
             if pair_err:
                 self.send_json_response({"success": False, "error": pair_err}, status=400)
                 return
-            threading.Thread(target=self.execute_auto_pipeline_task, args=(project, img_model, vid_model), daemon=True).start()
-            self.send_json_response({"success": True, "message": "Full automated pipeline execution queued"})
+            threading.Thread(target=self.execute_auto_pipeline_task, args=(project, img_model, vid_model, episode), daemon=True).start()
+            self.send_json_response({"success": True, "message": f"Full automated pipeline ({episode}) execution queued"})
             return
 
         elif path == "/api/slice_master_sheet":
@@ -553,6 +612,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             project = body.get("project")
             asset_id = body.get("asset_id")
             asset_type = body.get("asset_type", "characters")
+            variant_id = str(body.get("variant_id") or "").strip()
             data_url = body.get("image_data", "")
             if not project or not asset_id or not data_url:
                 self.send_json_response({"success": False, "error": "필수 파라미터가 누락되었습니다."}, status=400)
@@ -560,13 +620,18 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             try:
                 raw_b64 = data_url.split(",", 1)[1] if "," in data_url else data_url
                 img_bytes = base64.b64decode(raw_b64)
-                target_dir = ensure_dir(OUTPUTS_DIR / project / "assets" / asset_type / asset_id)
-                filename = "base.png" if asset_type == "scenes" else "sheet.png"
-                target_path = target_dir / filename
-                target_path.write_bytes(img_bytes)
-                if asset_type == "characters":
-                    # Also keep face.png up to date when user manually overrides character sheet
-                    (target_dir / "face.png").write_bytes(img_bytes)
+                if variant_id:
+                    target_dir = ensure_dir(OUTPUTS_DIR / project / "assets" / asset_type / asset_id / "variants")
+                    target_path = target_dir / f"{variant_id}.png"
+                    target_path.write_bytes(img_bytes)
+                else:
+                    target_dir = ensure_dir(OUTPUTS_DIR / project / "assets" / asset_type / asset_id)
+                    filename = "base.png" if asset_type == "scenes" else "sheet.png"
+                    target_path = target_dir / filename
+                    target_path.write_bytes(img_bytes)
+                    if asset_type == "characters":
+                        # Also keep face.png up to date when user manually overrides character sheet
+                        (target_dir / "face.png").write_bytes(img_bytes)
                 self.send_json_response({"success": True, "path": str(target_path)})
             except Exception as exc:
                 self.send_json_response({"success": False, "error": str(exc)}, status=500)
@@ -574,6 +639,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
         elif path == "/api/reroll_keyframe":
             project = body.get("project")
+            episode = str(body.get("episode") or "EP001").strip().upper()
             segment_id = body.get("segment_id")
             model = body.get("model")
             video_model = body.get("video_model")
@@ -586,14 +652,15 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 return
             threading.Thread(
                 target=self.execute_single_keyframe_task,
-                args=(project, segment_id, model, video_model),
+                args=(project, segment_id, model, video_model, episode),
                 daemon=True,
             ).start()
-            self.send_json_response({"success": True, "message": f"{segment_id} 키프레임 단독 리롤이 시작되었습니다."})
+            self.send_json_response({"success": True, "message": f"{episode}/{segment_id} 키프레임 단독 리롤이 시작되었습니다."})
             return
 
         elif path == "/api/rerender_take":
             project = body.get("project")
+            episode = str(body.get("episode") or "EP001").strip().upper()
             segment_id = body.get("segment_id")
             model = body.get("model")
             image_model = body.get("image_model")
@@ -606,10 +673,150 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 return
             threading.Thread(
                 target=self.execute_single_take_task,
-                args=(project, segment_id, model, image_model),
+                args=(project, segment_id, model, image_model, episode),
                 daemon=True,
             ).start()
-            self.send_json_response({"success": True, "message": f"{segment_id} 비디오 단독 렌더링이 시작되었습니다."})
+            self.send_json_response({"success": True, "message": f"{episode}/{segment_id} 비디오 단독 렌더링이 시작되었습니다."})
+            return
+
+        elif path == "/api/series/proposals":
+            project = body.get("project")
+            if not project or not (OUTPUTS_DIR / project).exists():
+                self.send_json_response({"success": False, "error": "프로젝트를 찾을 수 없습니다."}, status=404)
+                return
+            threading.Thread(
+                target=self.execute_series_job,
+                args=("proposals", project, body),
+                daemon=True,
+            ).start()
+            self.send_json_response({"success": True, "message": f"시리즈 3안 기획서 생성 시작 ({project})"})
+            return
+
+        elif path == "/api/series/refine":
+            project = body.get("project")
+            if not project or not (OUTPUTS_DIR / project).exists():
+                self.send_json_response({"success": False, "error": "프로젝트를 찾을 수 없습니다."}, status=404)
+                return
+            if not str(body.get("feedback") or "").strip():
+                self.send_json_response({"success": False, "error": "수정 피드백을 입력해 주세요."}, status=400)
+                return
+            threading.Thread(
+                target=self.execute_series_job,
+                args=("refine", project, body),
+                daemon=True,
+            ).start()
+            self.send_json_response({"success": True, "message": f"시리즈 3안 피드백 반영 시작 ({project})"})
+            return
+
+        elif path == "/api/series/confirm":
+            project = body.get("project")
+            if not project or not (OUTPUTS_DIR / project).exists():
+                self.send_json_response({"success": False, "error": "프로젝트를 찾을 수 없습니다."}, status=404)
+                return
+            threading.Thread(
+                target=self.execute_series_job,
+                args=("confirm", project, body),
+                daemon=True,
+            ).start()
+            self.send_json_response({"success": True, "message": f"Series Bible & 연속성 장부 확정 시작 ({project})"})
+            return
+
+        elif path == "/api/series/save_bible":
+            project = body.get("project")
+            sb_data = body.get("series_bible")
+            proj_dir = OUTPUTS_DIR / project if project else None
+            if not proj_dir or not proj_dir.exists() or not isinstance(sb_data, dict):
+                self.send_json_response({"success": False, "error": "유효한 프로젝트와 series_bible 데이터가 필요합니다."}, status=400)
+                return
+            ok, err = validate_json(sb_data, "series_bible.schema.json")
+            if not ok:
+                self.send_json_response({"success": False, "error": f"Series Bible 스키마 오류: {err}"}, status=400)
+                return
+            write_json(proj_dir / SERIES_BIBLE_FILE, sb_data)
+            prod_bible = sync_series_bible_to_production_bible(proj_dir, sb_data)
+            self.send_json_response({"success": True, "production_bible": prod_bible})
+            return
+
+        elif path == "/api/series/draft_episode":
+            project = body.get("project")
+            if not project or not (OUTPUTS_DIR / project).exists():
+                self.send_json_response({"success": False, "error": "프로젝트를 찾을 수 없습니다."}, status=404)
+                return
+            threading.Thread(
+                target=self.execute_series_job,
+                args=("draft_episode", project, body),
+                daemon=True,
+            ).start()
+            self.send_json_response({"success": True, "message": f"{body.get('episode', 'EP001')} 대본 집필 & Local Review 시작"})
+            return
+
+        elif path == "/api/series/draft_batch":
+            project = body.get("project")
+            if not project or not (OUTPUTS_DIR / project).exists():
+                self.send_json_response({"success": False, "error": "프로젝트를 찾을 수 없습니다."}, status=404)
+                return
+            threading.Thread(
+                target=self.execute_series_job,
+                args=("draft_batch", project, body),
+                daemon=True,
+            ).start()
+            self.send_json_response({"success": True, "message": f"시리즈 배치 대본 집필 시작 ({body.get('start_ep', 'EP001')}~{body.get('end_ep', '끝')})"})
+            return
+
+        elif path == "/api/series/global_review":
+            project = body.get("project")
+            if not project or not (OUTPUTS_DIR / project).exists():
+                self.send_json_response({"success": False, "error": "프로젝트를 찾을 수 없습니다."}, status=404)
+                return
+            threading.Thread(
+                target=self.execute_series_job,
+                args=("global_review", project, body),
+                daemon=True,
+            ).start()
+            self.send_json_response({"success": True, "message": f"전회차 경계면 & 떡밥 Global Review 시작 ({project})"})
+            return
+
+        elif path == "/api/series/add_variant":
+            project = body.get("project")
+            asset_type = str(body.get("asset_type") or "characters").strip()
+            asset_id = str(body.get("asset_id") or "").strip()
+            variant_id = str(body.get("variant_id") or "").strip().lower()
+            variant_name = str(body.get("name") or variant_id).strip()
+            variant_text = str(body.get("text") or "").strip()
+            proj_dir = OUTPUTS_DIR / project if project else None
+            if not proj_dir or not proj_dir.exists() or not asset_id or not variant_id or not variant_text:
+                self.send_json_response({"success": False, "error": "project, asset_id, variant_id, text가 필요합니다."}, status=400)
+                return
+            sb_path = proj_dir / SERIES_BIBLE_FILE
+            bible_path = proj_dir / "bible.json"
+            try:
+                if sb_path.exists():
+                    sb = read_json(sb_path)
+                    target_list = sb.get(asset_type) or []
+                    item = next((x for x in target_list if isinstance(x, dict) and x.get("id") == asset_id), None)
+                    if not item:
+                        raise ValueError(f"{asset_type}/{asset_id}를 series_bible.json에서 찾을 수 없습니다.")
+                    v_entry = {"name": variant_name, "text": variant_text}
+                    if asset_type == "scenes" and body.get("time") in ("Day", "Night"):
+                        v_entry["time"] = body["time"]
+                    item.setdefault("variants", {})[variant_id] = v_entry
+                    write_json(sb_path, sb)
+                    sync_series_bible_to_production_bible(proj_dir, sb)
+                elif bible_path.exists():
+                    b = read_json(bible_path)
+                    item = next((x for x in (b.get(asset_type) or []) if isinstance(x, dict) and x.get("id") == asset_id), None)
+                    if not item:
+                        raise ValueError(f"{asset_type}/{asset_id}를 bible.json에서 찾을 수 없습니다.")
+                    v_entry = {"name": variant_name, "text": variant_text}
+                    if asset_type == "scenes" and body.get("time") in ("Day", "Night"):
+                        v_entry["time"] = body["time"]
+                    item.setdefault("variants", {})[variant_id] = v_entry
+                    save_bible(proj_dir, b)
+                else:
+                    raise FileNotFoundError("series_bible.json 또는 bible.json이 없습니다.")
+                self.send_json_response({"success": True, "asset_id": asset_id, "variant_id": variant_id})
+            except Exception as exc:
+                self.send_json_response({"success": False, "error": str(exc)}, status=400)
             return
 
         self.send_json_response({"error": "Not Found"}, status=404)
@@ -670,18 +877,19 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             "image": hf_image + FLOW_IMAGE_MODELS,
         }
 
-    def get_project_data(self, project_name):
+    def get_project_data(self, project_name, episode_id="EP001"):
         proj_dir = OUTPUTS_DIR / project_name
         if not proj_dir.exists():
             return {"error": "Project not found"}
 
-        # Screenplay
+        ep_id = str(episode_id or "EP001").strip().upper()
+        project_meta = load_project_meta(proj_dir)
+
+        # Screenplay (Series -> episodes/<ep>/screenplay.fountain, One-Shot -> project root)
         screenplay_text = ""
-        for ext in [".fountain", ".txt", ".md"]:
-            cand = proj_dir / f"screenplay{ext}"
-            if cand.exists():
-                screenplay_text = cand.read_text(encoding="utf-8")
-                break
+        sp_path = resolve_episode_screenplay_path(proj_dir, ep_id)
+        if sp_path and sp_path.exists():
+            screenplay_text = sp_path.read_text(encoding="utf-8")
 
         # Bible
         bible = {}
@@ -723,6 +931,17 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         rel = fp.relative_to(OUTPUTS_DIR)
                         base_url = f"/outputs/{rel.as_posix()}"
                     item_data["face_web_url"] = _versioned_url(base_url, fp)
+                # Variant image URLs (Series incremental outfit/state variants)
+                var_dir = proj_dir / "assets" / cat / item_id / "variants"
+                variants_web = {}
+                if var_dir.exists():
+                    for vp in sorted(var_dir.iterdir()):
+                        if vp.is_file() and vp.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp"):
+                            variants_web[vp.stem] = _versioned_url(
+                                f"/outputs/{project_name}/assets/{cat}/{item_id}/variants/{vp.name}",
+                                vp,
+                            )
+                item_data["variants_web"] = variants_web
 
         # Master sheet URLs
         master_urls = {}
@@ -735,8 +954,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         if char_pages and (not first_master.exists() or character_sheet_manifest_path(first_master).exists()):
             master_urls['character_pages'] = [(_versioned_url(f"/outputs/{project_name}/assets/{Path(page['target_path']).name}", Path(page['target_path'])) if Path(page['target_path']).exists() else None) for page in char_pages]
 
-        # Breakdown (EP001)
-        ep_dir = proj_dir / "episodes" / "EP001"
+        # Breakdown (parameterized episode_id)
+        ep_dir = proj_dir / "episodes" / ep_id
         breakdown = {}
         breakdown_file = ep_dir / "breakdown.json"
         if breakdown_file.exists():
@@ -745,22 +964,22 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         # Keyframes
         keyframes = []
         provider_settings = load_provider_settings(proj_dir)
-        flow_gen_modes = load_flow_generation_modes(proj_dir, "EP001")
+        flow_gen_modes = load_flow_generation_modes(proj_dir, ep_id)
         flow_vid_model = provider_settings.get("video_model") if is_flow_model(provider_settings.get("video_model")) else DEFAULT_FLOW_VIDEO
         seg_by_id = {s["id"]: s for s in breakdown.get("segments", []) if isinstance(s, dict) and s.get("id")}
-        continuity_modes = load_continuity_modes(proj_dir, "EP001")
-        loaded_plan = load_continuity_plan(proj_dir, "EP001")
+        continuity_modes = load_continuity_modes(proj_dir, ep_id)
+        loaded_plan = load_continuity_plan(proj_dir, ep_id)
         continuity_plan = (loaded_plan or {}).get("decisions", {})
         if breakdown.get("segments"):
-            kf_tasks = prepare_keyframe_tasks(proj_dir, "EP001")
+            kf_tasks = prepare_keyframe_tasks(proj_dir, ep_id)
             for kf_index, t in enumerate(kf_tasks):
                 seg_id = t["segment_id"]
                 kf_cand = ep_dir / "keyframes" / f"{seg_id}.png"
-                web_url = _versioned_url(f"/outputs/{project_name}/episodes/EP001/keyframes/{seg_id}.png", kf_cand) if kf_cand.exists() else None
+                web_url = _versioned_url(f"/outputs/{project_name}/episodes/{ep_id}/keyframes/{seg_id}.png", kf_cand) if kf_cand.exists() else None
                 effective_mode = continuity_modes.get(seg_id, continuity_plan.get(seg_id, {}).get('mode')) if kf_index else 'keyframe'
                 previous_id = kf_tasks[kf_index-1]['segment_id'] if kf_index else None
-                frame_status = continuity_frame_status(proj_dir, 'EP001', seg_id, previous_id) if previous_id and effective_mode == 'previous_frame' else {'state': 'not_applicable', 'path': None}
-                frame_url = _versioned_url(f"/outputs/{project_name}/episodes/EP001/keyframes/continuity/{seg_id}_from_{previous_id}.png", frame_status['path']) if frame_status['path'] else None
+                frame_status = continuity_frame_status(proj_dir, ep_id, seg_id, previous_id) if previous_id and effective_mode == 'previous_frame' else {'state': 'not_applicable', 'path': None}
+                frame_url = _versioned_url(f"/outputs/{project_name}/episodes/{ep_id}/keyframes/continuity/{seg_id}_from_{previous_id}.png", frame_status['path']) if frame_status['path'] else None
                 try:
                     flow_eff_gen = recommend_segment_generation_mode(
                         seg_by_id.get(seg_id, {"id": seg_id}),
@@ -806,7 +1025,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 takes.append({
                     "segment_id": seg_id,
                     "exists": take_cand.exists(),
-                    "web_url": _versioned_url(f"/outputs/{project_name}/episodes/EP001/takes/{seg_id}_take01.mp4", take_cand) if take_cand.exists() else None,
+                    "web_url": _versioned_url(f"/outputs/{project_name}/episodes/{ep_id}/takes/{seg_id}_take01.mp4", take_cand) if take_cand.exists() else None,
                     "duration": seg.get("duration", 5),
                     "continuity_mode": continuity_modes.get(seg_id, "auto"),
                     "continuity_auto": continuity_plan.get(seg_id),
@@ -819,12 +1038,12 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         final_cut_url = None
         fc_path = ep_dir / "cut" / "final_cut.mp4"
         if fc_path.exists():
-            final_cut_url = _versioned_url(f"/outputs/{project_name}/episodes/EP001/cut/final_cut.mp4", fc_path)
+            final_cut_url = _versioned_url(f"/outputs/{project_name}/episodes/{ep_id}/cut/final_cut.mp4", fc_path)
 
         clean_cut_url = None
         fcc_path = ep_dir / "cut" / "final_cut_clean.mp4"
         if fcc_path.exists():
-            clean_cut_url = _versioned_url(f"/outputs/{project_name}/episodes/EP001/cut/final_cut_clean.mp4", fcc_path)
+            clean_cut_url = _versioned_url(f"/outputs/{project_name}/episodes/{ep_id}/cut/final_cut_clean.mp4", fcc_path)
         dialogue_review_path = ep_dir / "cut" / "dialogue_review.json"
         dialogue_review = read_json(dialogue_review_path) if dialogue_review_path.exists() else []
 
@@ -832,8 +1051,32 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         proposals_file = BRIDGE_DIR / f"{project_name}_proposals.json"
         proposals = read_json(proposals_file) if proposals_file.exists() else None
 
+        # Series-specific workspace payload (only loaded when project_type == "series")
+        series_data = None
+        if project_meta.get("project_type") == "series":
+            bp_file = proj_dir / STORY_BLUEPRINT_FILE
+            sp_file = proj_dir / SERIES_PROPOSALS_FILE
+            sb_file = proj_dir / SERIES_BIBLE_FILE
+            lg_file = proj_dir / CONTINUITY_LEDGER_FILE
+            gr_file = proj_dir / GLOBAL_REVIEW_FILE
+            ep_rev_file = ep_dir / "episode_review.json"
+            ho_file = ep_dir / "handoff_packet.json"
+            series_data = {
+                "story_blueprint": read_json(bp_file) if bp_file.exists() else None,
+                "series_proposals": read_json(sp_file) if sp_file.exists() else None,
+                "series_bible": read_json(sb_file) if sb_file.exists() else None,
+                "continuity_ledger": read_json(lg_file) if lg_file.exists() else None,
+                "global_review": read_json(gr_file) if gr_file.exists() else None,
+                "episode_review": read_json(ep_rev_file) if ep_rev_file.exists() else None,
+                "handoff_packet": read_json(ho_file) if ho_file.exists() else None,
+                "health": summarize_series_health(proj_dir),
+            }
+
         return {
             "project": project_name,
+            "episode": ep_id,
+            "project_meta": project_meta,
+            "series_data": series_data,
             "screenplay": screenplay_text,
             "bible": bible,
             "assets": assets_res,
@@ -894,39 +1137,134 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             finally:
                 JOB_STATUS["current_job"] = None
 
-    def execute_auto_pipeline_task(self, project, img_model=None, vid_model=None):
-        JOB_STATUS["current_job"] = f"전체 자동 파이프라인 시작: {project}"
+    def execute_series_job(self, action, project, body):
+        """Background runner for Series Room / Episode Studio LLM narrative jobs."""
+        proj_dir = OUTPUTS_DIR / project
+        JOB_STATUS["error"] = None
+        JOB_STATUS["error_id"] = None
+        JOB_STATUS["current_job"] = f"Series ({action}): {project}"
+        JOB_STATUS["progress"] = 15
+        JOB_STATUS["logs"] = [f"📺 [Series Engine] '{project}' — {action} 작업 시작..."]
+
+        def append_log(msg):
+            JOB_STATUS["logs"].append(msg)
+            if len(JOB_STATUS["logs"]) > 120:
+                JOB_STATUS["logs"].pop(0)
+            print(msg, flush=True)
+
+        try:
+            if action == "proposals":
+                generate_series_proposals(
+                    proj_dir,
+                    reference_url=str(body.get("reference_url") or ""),
+                    notes=str(body.get("notes") or ""),
+                    reference_text=str(body.get("reference_text") or ""),
+                    episode_count=body.get("episode_count"),
+                    target_duration=body.get("target_duration"),
+                    entry_mode=body.get("entry_mode"),
+                    genre_preset=body.get("genre_preset"),
+                    visual_style=body.get("visual_style"),
+                    base_project=body.get("base_project"),
+                    inheritance_mode=body.get("inheritance_mode"),
+                    log_fn=append_log,
+                )
+            elif action == "refine":
+                refine_series_proposals(
+                    proj_dir,
+                    feedback=str(body.get("feedback") or ""),
+                    log_fn=append_log,
+                )
+            elif action == "confirm":
+                confirm_series_proposal(
+                    proj_dir,
+                    proposal_index=int(body.get("proposal_index", 0)),
+                    feedback=str(body.get("feedback") or ""),
+                    log_fn=append_log,
+                )
+            elif action == "draft_episode":
+                ep_id = str(body.get("episode") or "EP001").strip().upper()
+                draft_episode(
+                    proj_dir,
+                    episode_id=ep_id,
+                    feedback=str(body.get("feedback") or ""),
+                    auto_review=bool(body.get("auto_review", True)),
+                    max_rewrites=int(body.get("max_rewrites", 1)),
+                    log_fn=append_log,
+                )
+            elif action == "draft_batch":
+                start_ep = str(body.get("start_ep") or "EP001").strip().upper()
+                end_ep = str(body.get("end_ep") or "").strip().upper() or None
+                meta = load_project_meta(proj_dir)
+                s_idx = episode_index_of(start_ep)
+                e_idx = episode_index_of(end_ep) if end_ep else int(meta.get("episode_count") or 8)
+                total = max(1, e_idx - s_idx + 1)
+
+                def _on_cp(ep_id, res):
+                    done = episode_index_of(ep_id) - s_idx + 1
+                    JOB_STATUS["progress"] = min(95, int((done / total) * 90))
+                    JOB_STATUS["current_job"] = f"Series 배치 집필 ({done}/{total}): {ep_id} 완료"
+
+                draft_episodes_batch(
+                    proj_dir,
+                    start_ep=start_ep,
+                    end_ep=end_ep,
+                    auto_review=bool(body.get("auto_review", True)),
+                    max_rewrites=int(body.get("max_rewrites", 1)),
+                    on_checkpoint=_on_cp,
+                    log_fn=append_log,
+                )
+            elif action == "global_review":
+                run_global_boundary_review(
+                    proj_dir,
+                    auto_rewrite_affected=bool(body.get("auto_rewrite_affected", False)),
+                    log_fn=append_log,
+                )
+            else:
+                raise ValueError(f"지원하지 않는 시리즈 작업입니다: {action}")
+
+            JOB_STATUS["progress"] = 100
+        except Exception as exc:
+            JOB_STATUS["error"] = str(exc)
+            JOB_STATUS["error_id"] = str(time.time_ns())
+            append_log(f"❌ [Series Engine] {action} 실패: {exc}")
+        finally:
+            JOB_STATUS["current_job"] = None
+
+    def execute_auto_pipeline_task(self, project, img_model=None, vid_model=None, episode_id="EP001"):
+        ep_id = str(episode_id or "EP001").strip().upper()
+        JOB_STATUS["current_job"] = f"전체 자동 파이프라인 시작: {project} ({ep_id})"
         JOB_STATUS["progress"] = 5
-        JOB_STATUS["logs"] = [f"🚀 [원클릭 자동 제작] 프로젝트 '{project}' 3단계 -> 4단계 -> 5단계 -> 최종 컷 순차 실행 시작..."]
+        JOB_STATUS["logs"] = [f"🚀 [원클릭 자동 제작] 프로젝트 '{project}' ({ep_id}) 3단계 -> 4단계 -> 5단계 -> 최종 컷 순차 실행 시작..."]
         try:
             # 1. Stage 2: Master Sheets & Slicing
             JOB_STATUS["logs"].append("▶️ 1/3단계: 마스터 시트 3종 생성 및 스마트 슬라이싱 시작...")
-            if self.execute_stage_task(project, "2", model_override=img_model, image_model_override=img_model, video_model_override=vid_model) is False:
+            if self.execute_stage_task(project, "2", model_override=img_model, image_model_override=img_model, video_model_override=vid_model, episode_id=ep_id) is False:
                 return
             
             # 2. Stage 4: Keyframes Generation
-            JOB_STATUS["logs"].append("▶️ 2/3단계: 전체 세그먼트 키프레임 생성 시작...")
-            if self.execute_stage_task(project, "4", model_override=img_model, image_model_override=img_model, video_model_override=vid_model) is False:
+            JOB_STATUS["logs"].append(f"▶️ 2/3단계: {ep_id} 전체 세그먼트 키프레임 생성 시작...")
+            if self.execute_stage_task(project, "4", model_override=img_model, image_model_override=img_model, video_model_override=vid_model, episode_id=ep_id) is False:
                 return
 
             # 3. Stage 5 & Final Cut
-            JOB_STATUS["logs"].append("▶️ 3/3단계: 비디오 테이크 렌더링 & 24fps 최종 컷 인코딩 시작...")
-            if self.execute_stage_task(project, "5", model_override=vid_model, image_model_override=img_model, video_model_override=vid_model) is False:
+            JOB_STATUS["logs"].append(f"▶️ 3/3단계: {ep_id} 비디오 테이크 렌더링 & 24fps 최종 컷 인코딩 시작...")
+            if self.execute_stage_task(project, "5", model_override=vid_model, image_model_override=img_model, video_model_override=vid_model, episode_id=ep_id) is False:
                 return
 
             JOB_STATUS["progress"] = 100
-            JOB_STATUS["logs"].append("🎉🎉 [전체 자동 제작 완료] 1화 최종 완성본 영상이 준비되었습니다!")
+            JOB_STATUS["logs"].append(f"🎉🎉 [전체 자동 제작 완료] {ep_id} 최종 완성본 영상이 준비되었습니다!")
         except Exception as e:
             JOB_STATUS["logs"].append(f"❌ 자동 파이프라인 에러: {str(e)}")
         finally:
             JOB_STATUS["current_job"] = None
 
-    def execute_stage_task(self, project, stage, model_override=None, skip_existing=False, image_model_override=None, video_model_override=None):
+    def execute_stage_task(self, project, stage, model_override=None, skip_existing=False, image_model_override=None, video_model_override=None, episode_id="EP001"):
+        ep_id = str(episode_id or "EP001").strip().upper()
         JOB_STATUS["error"] = None
         JOB_STATUS["error_id"] = None
-        JOB_STATUS["current_job"] = f"Stage {stage} on {project}"
+        JOB_STATUS["current_job"] = f"Stage {stage} on {project} ({ep_id})"
         JOB_STATUS["progress"] = 10
-        JOB_STATUS["logs"] = [f"▶️ Starting Stage {stage} for project '{project}'{' (미생성만 이어하기)' if skip_existing else ''}..."]
+        JOB_STATUS["logs"] = [f"▶️ Starting Stage {stage} for project '{project}' ({ep_id}){' (미생성만 이어하기)' if skip_existing else ''}..."]
         try:
             proj_dir = OUTPUTS_DIR / project
             active_provider = resolve_provider(
@@ -945,14 +1283,14 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     run_flow_stage2_assets(proj_dir, project, image_model=flow_img, skip_existing=skip_existing, log_fn=JOB_STATUS["logs"].append, progress_fn=_flow_progress)
                     return
                 if str(stage) == "4":
-                    run_flow_stage4_keyframes(proj_dir, project, "EP001", image_model=flow_img, video_model=flow_vid, skip_existing=skip_existing, log_fn=JOB_STATUS["logs"].append, progress_fn=_flow_progress)
+                    run_flow_stage4_keyframes(proj_dir, project, ep_id, image_model=flow_img, video_model=flow_vid, skip_existing=skip_existing, log_fn=JOB_STATUS["logs"].append, progress_fn=_flow_progress)
                     return
                 if str(stage) == "5":
-                    run_flow_stage5_takes(proj_dir, project, "EP001", video_model=flow_vid, image_model=flow_img, skip_existing=skip_existing, log_fn=JOB_STATUS["logs"].append, progress_fn=_flow_progress)
+                    run_flow_stage5_takes(proj_dir, project, ep_id, video_model=flow_vid, image_model=flow_img, skip_existing=skip_existing, log_fn=JOB_STATUS["logs"].append, progress_fn=_flow_progress)
                     return
             if str(stage) == "6":
-                JOB_STATUS["current_job"] = "STT 자막 생성 및 최종 컷 합성 중..."
-                cut_res = build_final_cut(OUTPUTS_DIR / project, "EP001", burn_subtitles=True)
+                JOB_STATUS["current_job"] = f"{ep_id} STT 자막 생성 및 최종 컷 합성 중..."
+                cut_res = build_final_cut(OUTPUTS_DIR / project, ep_id, burn_subtitles=True)
                 if not cut_res.get("success"):
                     raise RuntimeError(f"최종 컷 합성 실패: {cut_res.get('error', '알 수 없는 오류')}")
                 JOB_STATUS["progress"] = 100
@@ -965,7 +1303,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     "id": f"bible_breakdown_{int(now * 1000)}",
                     "type": "generate_bible_breakdown",
                     "project": project,
-                    "episode": "EP001",
+                    "episode": ep_id,
                     "status": "pending",
                     "timestamp": now,
                 }
@@ -1072,8 +1410,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             # Special Handling for Stage 4: Real Higgsfield Multi-Reference Keyframe Generation
             if str(stage) == "4":
                 proj_dir = OUTPUTS_DIR / project
-                ep_id = "EP001"
-                validate_master_assets(proj_dir)
+                validate_master_assets(proj_dir, episode_id=ep_id)
                 JOB_STATUS["current_job"] = "이미지 생성 전 스토리 연결 자동 판별 중..."
                 plan = ensure_continuity_plan(proj_dir, ep_id, log_fn=JOB_STATUS['logs'].append)
                 continuity_modes = load_continuity_modes(proj_dir, ep_id)
@@ -1146,7 +1483,6 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             # Special Handling for Stage 5: Real Higgsfield Video (I2V Takes) Generation + Auto Final Cut
             if str(stage) == "5":
                 proj_dir = OUTPUTS_DIR / project
-                ep_id = "EP001"
                 takes_dir = ensure_dir(proj_dir / "episodes" / ep_id / "takes")
                 tasks = prepare_video_tasks(proj_dir, ep_id)
                 if tasks:
@@ -1186,7 +1522,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                         mode = continuity_modes.get(seg_id, plan['decisions'].get(seg_id, {}).get('mode', 'keyframe')) if task_index else 'keyframe'
                         image_task = None
                         if mode == 'state_reference':
-                            validate_master_assets(proj_dir)
+                            validate_master_assets(proj_dir, episode_id=ep_id)
                             if keyframe_tasks is None:
                                 keyframe_tasks = {t['segment_id']: t for t in prepare_keyframe_tasks(proj_dir, ep_id)}
                             image_task = keyframe_tasks.get(seg_id)
@@ -1247,7 +1583,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     JOB_STATUS["logs"].append(f"🏁 Step 5 전체 비디오 렌더링 및 최종 완성본 합본이 100% 완료되었습니다!")
                     return
 
-            cmd = [sys.executable, str(BASE_DIR / "run_pipeline.py"), "--project", project, "--stage", stage]
+            cmd = [sys.executable, str(BASE_DIR / "run_pipeline.py"), "--project", project, "--stage", stage, "--episode", ep_id]
             if stage in ["5", "all"]:
                 cmd.append("--confirm-credits")
             JOB_STATUS["logs"].append(f"$ {' '.join(cmd)}")
@@ -1263,9 +1599,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
 
             # If Stage 5 (Video Takes) completes, automatically trigger Stage 6 (Final Cut) so user gets the final video in one go!
             if str(stage) == "5" and p.returncode == 0:
-                JOB_STATUS["current_job"] = "최종 컷 자동 합성 중 (FFmpeg 24fps)..."
+                JOB_STATUS["current_job"] = f"{ep_id} 최종 컷 자동 합성 중 (FFmpeg 24fps)..."
                 JOB_STATUS["logs"].append("🎬 비디오 테이크 렌더링 완료! 24fps 최종 컷 및 자막 인코딩 자동 실행 중...")
-                cut_res = build_final_cut(OUTPUTS_DIR / project, "EP001", burn_subtitles=True)
+                cut_res = build_final_cut(OUTPUTS_DIR / project, ep_id, burn_subtitles=True)
                 if cut_res.get("success"):
                     JOB_STATUS["logs"].append(f"🎉 24fps 와이드 1줄 자막 최종 완성본 생성 완료: {cut_res.get('final_cut_path')}")
 
@@ -1279,15 +1615,15 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         finally:
             JOB_STATUS["current_job"] = None
 
-    def execute_single_keyframe_task(self, project, segment_id, model_override=None, video_model_override=None):
+    def execute_single_keyframe_task(self, project, segment_id, model_override=None, video_model_override=None, episode_id="EP001"):
+        ep_id = str(episode_id or "EP001").strip().upper()
         JOB_STATUS["error"] = None
         JOB_STATUS["error_id"] = None
-        JOB_STATUS["current_job"] = f"키프레임 단독 리롤 중: {segment_id}"
+        JOB_STATUS["current_job"] = f"키프레임 단독 리롤 중: {ep_id}/{segment_id}"
         JOB_STATUS["progress"] = 20
-        JOB_STATUS["logs"].append(f"🔄 [단독 리롤] {segment_id} 키프레임 재생성 시작...")
+        JOB_STATUS["logs"].append(f"🔄 [단독 리롤] {ep_id}/{segment_id} 키프레임 재생성 시작...")
         try:
             proj_dir = OUTPUTS_DIR / project
-            ep_id = "EP001"
             if resolve_provider(image_model=model_override, video_model=video_model_override, project_dir=proj_dir) == "flow":
                 settings = load_provider_settings(proj_dir)
                 flow_img = model_override if is_flow_model(model_override) else settings.get("image_model", DEFAULT_FLOW_IMAGE)
@@ -1296,7 +1632,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 JOB_STATUS["progress"] = 100
                 JOB_STATUS["logs"].append(f"✅ [Flow 단독 리롤 완료] {target_kf_path.name} 교체 완료!")
                 return
-            validate_master_assets(proj_dir)
+            validate_master_assets(proj_dir, episode_id=ep_id)
             plan = ensure_continuity_plan(proj_dir, ep_id, log_fn=JOB_STATUS['logs'].append)
             overrides = load_continuity_modes(proj_dir, ep_id)
             assert_continuity_ready(plan, overrides, segment_id)
@@ -1342,15 +1678,15 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         finally:
             JOB_STATUS["current_job"] = None
 
-    def execute_single_take_task(self, project, segment_id, model_override=None, image_model_override=None):
+    def execute_single_take_task(self, project, segment_id, model_override=None, image_model_override=None, episode_id="EP001"):
+        ep_id = str(episode_id or "EP001").strip().upper()
         JOB_STATUS["error"] = None
         JOB_STATUS["error_id"] = None
-        JOB_STATUS["current_job"] = f"비디오 단독 렌더링 중: {segment_id}"
+        JOB_STATUS["current_job"] = f"비디오 단독 렌더링 중: {ep_id}/{segment_id}"
         JOB_STATUS["progress"] = 20
-        JOB_STATUS["logs"].append(f"🎬 [단독 렌더링] {segment_id} 비디오 생성 시작...")
+        JOB_STATUS["logs"].append(f"🎬 [단독 렌더링] {ep_id}/{segment_id} 비디오 생성 시작...")
         try:
             proj_dir = OUTPUTS_DIR / project
-            ep_id = "EP001"
             if resolve_provider(video_model=model_override, image_model=image_model_override, project_dir=proj_dir) == "flow":
                 settings = load_provider_settings(proj_dir)
                 flow_vid = model_override if is_flow_model(model_override) else settings.get("video_model", DEFAULT_FLOW_VIDEO)
@@ -1380,7 +1716,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             mode = overrides.get(segment_id, plan['decisions'].get(segment_id, {}).get('mode', 'keyframe')) if task_index else 'keyframe'
             image_task = None
             if mode == 'state_reference':
-                validate_master_assets(proj_dir)
+                validate_master_assets(proj_dir, episode_id=ep_id)
                 image_task = next((t for t in prepare_keyframe_tasks(proj_dir, ep_id) if t['segment_id'] == segment_id), None)
             inputs = build_continuity_video_inputs(proj_dir, ep_id, tasks, task_index, mode, vid_model, image_task)
             prompt = task['prompt'] + continuity_video_instruction(mode, inputs)

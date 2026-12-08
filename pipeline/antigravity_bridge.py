@@ -709,6 +709,11 @@ def normalize_bible_data(raw: Dict[str, Any], fallback_title: str = "Short Drama
             entry["look"] = str(ch.get("look") or entry["appearance"] or "Everyday Korean attire").strip()
         else:
             entry["reason"] = str(ch.get("reason") or "Offscreen character").strip()
+        appears_in = [str(e).strip().upper() for e in (ch.get("appears_in") or []) if re.fullmatch(r"EP\d{3}", str(e).strip().upper())]
+        if appears_in:
+            entry["appears_in"] = appears_in
+        if isinstance(ch.get("variants"), dict) and ch["variants"]:
+            entry["variants"] = ch["variants"]
         characters.append(entry)
 
     if not characters:
@@ -745,6 +750,11 @@ def normalize_bible_data(raw: Dict[str, Any], fallback_title: str = "Short Drama
         time_val = str(sc.get("time") or "").strip().capitalize()
         if time_val in ("Day", "Night"):
             scene_entry["time"] = time_val
+        appears_in = [str(e).strip().upper() for e in (sc.get("appears_in") or []) if re.fullmatch(r"EP\d{3}", str(e).strip().upper())]
+        if appears_in:
+            scene_entry["appears_in"] = appears_in
+        if isinstance(sc.get("variants"), dict) and sc["variants"]:
+            scene_entry["variants"] = sc["variants"]
         scenes.append(scene_entry)
 
     if not scenes:
@@ -771,6 +781,11 @@ def normalize_bible_data(raw: Dict[str, Any], fallback_title: str = "Short Drama
         }
         if str(pr.get("text") or "").strip():
             prop_entry["text"] = str(pr["text"]).strip()
+        appears_in = [str(e).strip().upper() for e in (pr.get("appears_in") or []) if re.fullmatch(r"EP\d{3}", str(e).strip().upper())]
+        if appears_in:
+            prop_entry["appears_in"] = appears_in
+        if isinstance(pr.get("variants"), dict) and pr["variants"]:
+            prop_entry["variants"] = pr["variants"]
         props.append(prop_entry)
 
     beats: List[Dict[str, Any]] = []
@@ -1142,6 +1157,7 @@ def build_breakdown_cli_prompt(
     target_duration: Optional[int] = 60,
     feedback: str = "",
     existing_breakdown: Optional[Dict[str, Any]] = None,
+    previous: str = "None (first episode)",
 ) -> str:
     """Wrap templates/breakdown.md with strict JSON-only CLI execution instructions."""
     base_prompt = generate_breakdown_prompt(
@@ -1152,6 +1168,7 @@ def build_breakdown_cli_prompt(
         min_seconds=5,
         max_seconds=15,
         feedback=feedback,
+        previous=previous,
     )
     existing_block = ""
     if existing_breakdown:
@@ -1226,6 +1243,54 @@ def build_breakdown_cli_prompt(
 """
 
 
+def _series_breakdown_context(proj_dir: Path, episode_id: str) -> tuple[str, str]:
+    """Return (previous_episode_summary, series_directing_brief) when project is in Series mode."""
+    from pipeline.project_meta import episode_id_for, episode_index_of, is_series_project
+    if not is_series_project(proj_dir):
+        return "None (first episode)", ""
+
+    ep_idx = episode_index_of(episode_id)
+    prev_parts: List[str] = []
+    if ep_idx > 1:
+        prev_ep = episode_id_for(ep_idx - 1)
+        prev_bd_path = proj_dir / "episodes" / prev_ep / "breakdown.json"
+        if prev_bd_path.exists():
+            try:
+                prev_bd = read_json(prev_bd_path)
+                segs = prev_bd.get("segments") or []
+                if segs:
+                    last_seg = segs[-1]
+                    prev_parts.append(
+                        f"Previous episode {prev_ep} ended at location={last_seg.get('location')}, "
+                        f"exit_state={last_seg.get('exit_state')}"
+                    )
+            except Exception:
+                pass
+        ledger_path = proj_dir / "continuity_ledger.json"
+        if ledger_path.exists():
+            try:
+                ledger = read_json(ledger_path)
+                snap = (ledger.get("episode_snapshots") or {}).get(prev_ep) or {}
+                if snap.get("ending_beat_snapshot"):
+                    prev_parts.append(f"Previous ending snapshot ({prev_ep}): {snap['ending_beat_snapshot']}")
+            except Exception:
+                pass
+
+    previous_text = "\n".join(prev_parts) if prev_parts else "None (first episode)"
+    directing_brief = (
+        "[SERIES EPISODE DIRECTING RULES] "
+        + (
+            "EP002+ Cold Open: Start seg01 within 0–3s directly from the prior cliffhanger's exact emotion/location "
+            "(optional 1s visual match-cut). Zero recap narration. "
+            if ep_idx > 1
+            else "EP001 Cold Open: Strike with an immediate 0–3s visual conflict/anomaly hook. "
+        )
+        + "Ending Cliffhanger: Design the final segment to hit peak shock/revelation with a tight close-up "
+        "Micro Dolly-In Freeze into an abrupt Cut to Black (no lingering fade-out)."
+    )
+    return previous_text, directing_brief
+
+
 def process_bible_and_breakdown_request(
     bridge_req: Dict[str, Any],
     bridge_dir: Path,
@@ -1234,6 +1299,8 @@ def process_bible_and_breakdown_request(
     runner: Optional[Callable[[str], str]] = None,
 ) -> Dict[str, Any]:
     """Generate both Stage 1 bible.json and Stage 3 breakdown.json from screenplay via Antigravity CLI."""
+    from pipeline.project_meta import is_series_project, resolve_episode_screenplay_path
+
     log = log_fn or (lambda msg: None)
     run_llm = runner or partial(run_antigravity_prompt, log_fn=log)
 
@@ -1243,14 +1310,9 @@ def process_bible_and_breakdown_request(
 
     state = _update_inbox_state(bridge_dir, bridge_req, "running")
     try:
-        screenplay_file = None
-        for ext in (".fountain", ".txt", ".md"):
-            cand = proj_dir / f"screenplay{ext}"
-            if cand.exists():
-                screenplay_file = cand
-                break
+        screenplay_file = resolve_episode_screenplay_path(proj_dir, episode_id)
         if not screenplay_file:
-            raise FileNotFoundError(f"대본 파일(screenplay.fountain)을 찾을 수 없습니다: {proj_dir}")
+            raise FileNotFoundError(f"대본 파일(screenplay.fountain)을 찾을 수 없습니다: {proj_dir} ({episode_id})")
 
         title, script_text, line_count = parse_screenplay(screenplay_file)
         if not script_text.strip():
@@ -1258,28 +1320,36 @@ def process_bible_and_breakdown_request(
 
         target_duration = load_target_duration(proj_dir)
 
-        # 1. Stage 1: Story Bible
-        log(f"📖 [Antigravity Bridge] 1/2단계: '{title}' 대본 분석 및 스토리 바이블(인물/장소/소품) 생성 중...")
-        bible_prompt = build_bible_cli_prompt(script_text, title=title, target_duration=target_duration)
-        (proj_dir / "stage1_bible_prompt.md").write_text(bible_prompt, encoding="utf-8")
+        # 1. Stage 1: Story Bible (In Series mode, reuse synced series bible.json instead of overwriting!)
+        bible_path = proj_dir / "bible.json"
+        if is_series_project(proj_dir) and bible_path.exists():
+            bible_data = read_json(bible_path)
+            log(f"📚 [Series Mode] 공용 Series Bible ({bible_path.name})을 유지하고 {episode_id} 브레이크다운으로 직행합니다.")
+        else:
+            log(f"📖 [Antigravity Bridge] 1/2단계: '{title}' 대본 분석 및 스토리 바이블(인물/장소/소품) 생성 중...")
+            bible_prompt = build_bible_cli_prompt(script_text, title=title, target_duration=target_duration)
+            (proj_dir / "stage1_bible_prompt.md").write_text(bible_prompt, encoding="utf-8")
 
-        raw_bible = run_llm(bible_prompt)
-        bible_parsed = extract_json_object(raw_bible)
-        bible_data = normalize_bible_data(bible_parsed, fallback_title=title, line_count=line_count)
-        bible_path = save_bible(proj_dir, bible_data)
-        log(
-            f"✅ [Stage 1 완료] 바이블 저장 ({bible_path.name}): "
-            f"인물 {len(bible_data['characters'])}명, 장소 {len(bible_data['scenes'])}곳, 소품 {len(bible_data.get('props', []))}개"
-        )
+            raw_bible = run_llm(bible_prompt)
+            bible_parsed = extract_json_object(raw_bible)
+            bible_data = normalize_bible_data(bible_parsed, fallback_title=title, line_count=line_count)
+            bible_path = save_bible(proj_dir, bible_data)
+            log(
+                f"✅ [Stage 1 완료] 바이블 저장 ({bible_path.name}): "
+                f"인물 {len(bible_data['characters'])}명, 장소 {len(bible_data['scenes'])}곳, 소품 {len(bible_data.get('props', []))}개"
+            )
 
         # Prepare asset templates right away so Tab 3 is immediately ready
         prepare_assets(proj_dir, bible_data)
 
         # 2. Stage 3: Episode Breakdown
         duration_label = f'약 {target_duration}초 목표' if target_duration else '전체 목표 길이 미지정'
-        log(f"🎬 [Antigravity Bridge] 2/2단계: {duration_label} 에피소드 브레이크다운(5~15초 컷 분할) 생성 중...")
+        log(f"🎬 [Antigravity Bridge] 2/2단계: {duration_label} {episode_id} 에피소드 브레이크다운(5~15초 컷 분할) 생성 중...")
         ep_dir = ensure_dir(proj_dir / "episodes" / episode_id)
         brief = breakdown_brief(proj_dir)
+        previous_ctx, series_brief = _series_breakdown_context(proj_dir, episode_id)
+        if series_brief:
+            brief = f"{brief}\n{series_brief}".strip()
         from pipeline.providers import resolve_provider
         if resolve_provider(project_dir=proj_dir) == "flow":
             from pipeline.providers.flow_prompt_builder import build_flow_breakdown_director_brief
@@ -1291,6 +1361,7 @@ def process_bible_and_breakdown_request(
             bible_data=bible_data,
             brief=brief,
             target_duration=target_duration,
+            previous=previous_ctx,
         )
         (ep_dir / "stage3_breakdown_prompt.md").write_text(breakdown_prompt, encoding="utf-8")
 
@@ -1327,6 +1398,8 @@ def process_breakdown_feedback_request(
     runner: Optional[Callable[[str], str]] = None,
 ) -> Dict[str, Any]:
     """Revise episodes/<ep>/breakdown.json using user feedback via Antigravity CLI."""
+    from pipeline.project_meta import resolve_episode_screenplay_path
+
     log = log_fn or (lambda msg: None)
     run_llm = runner or partial(run_antigravity_prompt, log_fn=log)
 
@@ -1346,19 +1419,20 @@ def process_breakdown_feedback_request(
         bible_data = read_json(bible_path)
 
         screenplay_text = ""
-        for ext in (".fountain", ".txt", ".md"):
-            cand = proj_dir / f"screenplay{ext}"
-            if cand.exists():
-                _, screenplay_text, _ = parse_screenplay(cand)
-                break
+        sp_file = resolve_episode_screenplay_path(proj_dir, episode_id)
+        if sp_file and sp_file.exists():
+            _, screenplay_text, _ = parse_screenplay(sp_file)
 
         ep_dir = ensure_dir(proj_dir / "episodes" / episode_id)
         bd_path = ep_dir / "breakdown.json"
         existing_bd = read_json(bd_path) if bd_path.exists() else None
         target_duration = load_target_duration(proj_dir)
 
-        log(f"🔄 [Antigravity Bridge] 브레이크다운 피드백 반영 재생성 중: {feedback[:60]}")
+        log(f"🔄 [Antigravity Bridge] {episode_id} 브레이크다운 피드백 반영 재생성 중: {feedback[:60]}")
         fb_brief = breakdown_brief(proj_dir)
+        previous_ctx, series_brief = _series_breakdown_context(proj_dir, episode_id)
+        if series_brief:
+            fb_brief = f"{fb_brief}\n{series_brief}".strip()
         from pipeline.providers import resolve_provider
         if resolve_provider(project_dir=proj_dir) == "flow":
             from pipeline.providers.flow_prompt_builder import build_flow_breakdown_director_brief
@@ -1372,6 +1446,7 @@ def process_breakdown_feedback_request(
             target_duration=target_duration,
             feedback=feedback,
             existing_breakdown=existing_bd,
+            previous=previous_ctx,
         )
         raw_bd = run_llm(prompt)
         parsed_bd = extract_json_object(raw_bd)

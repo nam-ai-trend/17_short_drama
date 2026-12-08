@@ -10,7 +10,8 @@ def generate_breakdown_prompt(
     brief: str = "",
     min_seconds: int = 5,
     max_seconds: int = 15,
-    feedback: str = ""
+    feedback: str = "",
+    previous: str = "None (first episode)",
 ) -> str:
     """
     Renders a Seedance 2.0 breakdown with flexible 5–15s segments and shot lists.
@@ -25,7 +26,7 @@ def generate_breakdown_prompt(
         "bible": json.dumps(bible_data, indent=2, ensure_ascii=False),
         "script": script_text,
         "brief": brief if brief else "Short drama format. Consider 5–8 seconds as a starting range; use up to 15 seconds when natural speech, camera movement or reaction needs it. Do not pad or rush.",
-        "previous": "None (first episode)",
+        "previous": previous if previous else "None (first episode)",
         "feedback": feedback if feedback else "None",
         "schema": "Reference: schemas/breakdown.schema.json"
     }

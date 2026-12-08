@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "drama-cli/series/continuity-ledger",
+  "type": "object",
+  "additionalProperties": true,
+  "required": ["latest_episode", "characters", "props", "plot_threads", "open_debts", "episode_snapshots"],
+  "properties": {
+    "latest_episode": { "type": ["string", "null"] },
+    "characters": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["location", "emotion", "wardrobe", "knows", "does_not_know", "relationships"],
+        "properties": {
+          "location": { "type": "string" },
+          "emotion": { "type": "string" },
+          "wardrobe": { "type": "string" },
+          "knows": { "type": "array", "items": { "type": "string" } },
+          "does_not_know": { "type": "array", "items": { "type": "string" } },
+          "relationships": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      }
+    },
+    "props": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["owner", "location", "condition"],
+        "properties": {
+          "owner": { "type": "string" },
+          "location": { "type": "string" },
+          "condition": { "type": "string" }
+        }
+      }
+    },
+    "plot_threads": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["status", "last_updated_ep", "notes"],
+        "properties": {
+          "status": { "type": "string", "enum": ["planned", "planted", "escalated", "paid_off"] },
+          "last_updated_ep": { "type": ["string", "null"] },
+          "notes": { "type": "string" }
+        }
+      }
+    },
+    "open_debts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["from_ep", "due_ep", "description", "settled"],
+        "properties": {
+          "from_ep": { "type": "string" },
+          "due_ep": { "type": "string" },
+          "description": { "type": "string" },
+          "settled": { "type": "boolean" }
+        }
+      }
+    },
+    "episode_snapshots": {
+      "type": "object",
+      "additionalProperties": { "type": "object" }
+    }
+  }
+}
+

@@ -452,6 +452,92 @@
       gap: 8px;
       background: var(--surface-variant);
     }
+    /* Series Mode Google Minimal Extensions */
+    .series-banner {
+      background: #e8f0fe;
+      border-bottom: 1px solid #d2e3fc;
+      padding: 10px 24px;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .series-ep-strip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .ep-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 14px;
+      border: 1px solid #c6dafc;
+      background: #fff;
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .ep-pill.active {
+      background: var(--google-blue);
+      border-color: var(--google-blue);
+      color: #fff;
+    }
+    .ep-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #dadce0;
+    }
+    .ep-dot.drafted { background: #1a73e8; }
+    .ep-dot.cut { background: #137333; }
+    .ep-pill.active .ep-dot { background: #fff; }
+    .series-prop-card {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 14px;
+      background: #fff;
+      cursor: pointer;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .series-prop-card.selected {
+      border: 2px solid var(--google-blue);
+      box-shadow: 0 2px 8px rgba(26,115,232,0.14);
+    }
+    .series-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    .series-table th, .series-table td {
+      border: 1px solid var(--border-subtle, #e0e0e0);
+      padding: 6px 8px;
+      text-align: left;
+      vertical-align: top;
+    }
+    .series-table th {
+      background: var(--surface-variant, #f8f9fa);
+      font-weight: 600;
+    }
+    .score-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      background: #e6f4ea;
+      color: #137333;
+    }
+    .score-chip.warn {
+      background: #fce8e6;
+      color: #a50e0e;
+    }
   </style>
 </head>
 <body>
@@ -463,22 +549,42 @@
       <span class="app-title">Short Drama Higgsfield Pipeline</span>
     </div>
     <div class="project-controls">
+      <div style="display: inline-flex; align-items: center; background: #f1f3f4; border: 1px solid var(--border); border-radius: 6px; padding: 2px; gap: 2px;">
+        <button id="btnModeOneShot" type="button" onclick="switchStudioMode('oneshot')" style="border: none; border-radius: 4px; padding: 5px 10px; font-size: 12px; font-weight: 700; cursor: pointer; background: var(--google-blue); color: #fff;">🎬 단편</button>
+        <button id="btnModeSeries" type="button" onclick="switchStudioMode('series')" style="border: none; border-radius: 4px; padding: 5px 10px; font-size: 12px; font-weight: 700; cursor: pointer; background: transparent; color: var(--text-secondary);">📺 시리즈</button>
+      </div>
       <label style="font-size: 13px; color: var(--text-secondary); font-weight: 500;">Project:</label>
       <select id="projectSelect" class="select-input" onchange="switchProject(this.value)">
         <!-- Projects populated dynamically -->
       </select>
-      <button class="btn btn-secondary" onclick="openNewProjectModal()">+ New Drama</button>
+      <button class="btn btn-secondary" onclick="openNewProjectModal('oneshot')">+ 새 단편</button>
+      <button class="btn btn-primary" onclick="openNewProjectModal('series')">+ 새 시리즈</button>
       <button class="btn btn-tonal" onclick="refreshProjectData()">🔄 Refresh</button>
     </div>
   </header>
 
   <!-- Navigation Tabs (Screenplay, Bible & Breakdown, Assets, Keyframes, Takes & Cut) -->
   <div class="tabs-bar">
-    <button class="tab-btn active" onclick="switchTab('screenplay')">1. 대본 (Screenplay)</button>
-    <button class="tab-btn" onclick="switchTab('breakdown')">2. 대본구성 (Bible & Breakdown)</button>
-    <button class="tab-btn" onclick="switchTab('assets')">3. 에셋 (Master Sheets)</button>
-    <button class="tab-btn" onclick="switchTab('keyframes')">4. 이미지 (Keyframes)</button>
-    <button class="tab-btn" onclick="switchTab('takes')">5. 영상 (Takes & Cut)</button>
+    <button id="tabBtnSeriesRoom" class="tab-btn" style="display: none;" onclick="switchTab('series-room')">0. 시리즈 기획실 (Series Room)</button>
+    <button id="tabBtnScreenplay" class="tab-btn active" onclick="switchTab('screenplay')">1. 대본 (Screenplay)</button>
+    <button id="tabBtnBreakdown" class="tab-btn" onclick="switchTab('breakdown')">2. 대본구성 (Bible & Breakdown)</button>
+    <button id="tabBtnAssets" class="tab-btn" onclick="switchTab('assets')">3. 에셋 (Master Sheets)</button>
+    <button id="tabBtnKeyframes" class="tab-btn" onclick="switchTab('keyframes')">4. 이미지 (Keyframes)</button>
+    <button id="tabBtnTakes" class="tab-btn" onclick="switchTab('takes')">5. 영상 (Takes & Cut)</button>
+  </div>
+
+  <!-- Series Mode Episode Switcher & Health Banner (Hidden in One-Shot mode) -->
+  <div id="seriesModeBanner" class="series-banner">
+    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+      <span id="seriesMetaPill" style="background: var(--google-blue); color: #fff; font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 12px;">📺 SERIES</span>
+      <span id="seriesBlueprintPill" style="display: none; background: #fff; border: 1px solid #c6dafc; color: #1967d2; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 12px;"></span>
+      <div id="seriesEpisodeStrip" class="series-ep-strip"></div>
+    </div>
+    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+      <span id="seriesHealthBadge" style="font-size: 12px; font-weight: 600; color: #1967d2;"></span>
+      <button class="btn btn-secondary" style="font-size: 11px; padding: 4px 10px;" onclick="switchTab('series-room')">📘 시리즈 기획실</button>
+      <button class="btn btn-secondary" style="font-size: 11px; padding: 4px 10px;" onclick="switchTab('assets')">🎨 공용 에셋 풀</button>
+    </div>
   </div>
 
   <!-- Step-by-Step Production Wizard Navigation Bar -->
@@ -571,6 +677,98 @@
   <!-- Main Workspaces Container -->
   <div class="content-area">
 
+    <!-- TAB 0: 시리즈 기획실 (Series Room — Visible only for Series projects) -->
+    <div id="tab-series-room" class="tab-panel">
+      <div style="display: grid; grid-template-columns: 360px 1fr; gap: 16px; align-items: start;">
+        <!-- Left: Reference / Blueprint / Proposal Generator -->
+        <div class="card" style="display: flex; flex-direction: column; gap: 12px;">
+          <div class="card-title">
+            <span>🎬 시리즈 기획 입력</span>
+            <span id="seriesRoomModeTag" style="font-size: 11px; color: var(--google-blue); background: var(--google-blue-light); padding: 2px 6px; border-radius: 4px;">5~30화</span>
+          </div>
+          <div id="seriesInheritanceInfo" style="display: none; font-size: 12px; background: #e8f0fe; border: 1px solid #d2e3fc; padding: 8px 10px; border-radius: 6px; color: #1967d2;"></div>
+          <div>
+            <label style="font-size: 12px; font-weight: 600; display: block; margin-bottom: 4px;">비주얼 세계관 유형:</label>
+            <select id="seriesVisualStyleSelect" class="select-input" style="width: 100%;">
+              <option value="all_three">🎨 3유형 1안씩 비교 (서양풍 · 중국풍 · 한국풍)</option>
+              <option value="western_rofan">🏰 서양풍 (유럽 로판·황실 귀족)</option>
+              <option value="chinese_glam">✨ 중국풍 (꽃미남·초호화 재벌 웹드)</option>
+              <option value="korean_realistic">🇰🇷 한국풍 (찐 한국 실사 드라마)</option>
+            </select>
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 600; display: block; margin-bottom: 4px;">레퍼런스 영상 URL (선택):</label>
+            <input type="text" id="seriesRefUrlInput" class="select-input" style="width: 100%;" placeholder="https://youtube.com/shorts/..." />
+          </div>
+          <div>
+            <label style="font-size: 12px; font-weight: 600; display: block; margin-bottom: 4px;">대략 구상 / 스토리 방향 / 원고 텍스트:</label>
+            <textarea id="seriesNotesInput" class="select-input" style="width: 100%; min-height: 120px; resize: vertical; font-family: inherit; line-height: 1.45;" placeholder="예: 8부작 오피스 복수극. 1화 0초부터 해고당한 감사팀원이 출입 영수증 한 장으로 이사 비리를 추적. 매 화 끝 강력한 정보 폭탄 클리프행어! (원고 분할 모드라면 장문 원고 붙여넣기)"></textarea>
+          </div>
+          <button id="btnSeriesGenProposals" class="btn btn-primary" style="justify-content: center;" onclick="requestSeriesProposals()">
+            ✨ 체계적 3안 시리즈 기획서 생성
+          </button>
+
+          <hr style="border: none; border-top: 1px solid var(--border);" />
+          <div class="card-title" style="margin-bottom: 0;"><span>✍️ 화별 대본 배치 집필 & 경계면 감사</span></div>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <select id="seriesBatchStart" class="select-input" style="flex: 1;"></select>
+            <span style="font-size: 12px; color: var(--text-secondary);">~</span>
+            <select id="seriesBatchEnd" class="select-input" style="flex: 1;"></select>
+          </div>
+          <button class="btn btn-tonal" style="justify-content: center;" onclick="runSeriesDraftBatch()">⚡ 범위 배치 대본 집필 (체크포인트)</button>
+          <div style="display: flex; gap: 8px; align-items: center; justify-content: space-between;">
+            <label style="font-size: 11px; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 4px; cursor: pointer;">
+              <input type="checkbox" id="seriesAutoRewriteGlobal" /> 문제 화 자동 리라이팅
+            </label>
+            <button class="btn btn-secondary" style="font-size: 12px;" onclick="runSeriesGlobalReview()">🌐 전회차 경계면 Global Review</button>
+          </div>
+        </div>
+
+        <!-- Right: 3-Proposal Comparison -> Series Bible & Plot Thread Matrix & Ledger -->
+        <div style="display: flex; flex-direction: column; gap: 16px;">
+          <!-- Section 1: 3-Option Series Proposals (Stop Gate A) -->
+          <div class="card">
+            <div class="card-title">
+              <span>1단계: 체계적 3안 시리즈 기획안 비교 (Stop Gate A)</span>
+              <span id="seriesPropAuditBadge" style="font-size: 11px; font-weight: 600;"></span>
+            </div>
+            <div id="seriesProposalsContainer" style="display: flex; flex-direction: column; gap: 12px;">
+              <div style="font-size: 12px; color: var(--text-muted); padding: 18px; text-align: center; border: 1px dashed var(--border); border-radius: 6px;">
+                좌측에 레퍼런스나 대략적인 구상을 입력하고 [체계적 3안 시리즈 기획서 생성]을 누르면 전체 스토리·재미/후킹 포인트·화별 구성표가 담긴 3안이 표시됩니다.
+              </div>
+            </div>
+            <div id="seriesProposalActions" style="display: none; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); flex-direction: column; gap: 8px;">
+              <div style="display: flex; gap: 8px;">
+                <input type="text" id="seriesProposalFeedbackInput" class="select-input" style="flex: 1;" placeholder="기획안 수정 피드백 (예: 2안 큰 틀에 1안 반전을 섞고, 4화 클리프행어를 더 세게 바꿔줘)" />
+                <button class="btn btn-secondary" onclick="refineSeriesProposalsAction()">✏️ 3안 다듬기</button>
+              </div>
+              <div style="display: flex; justify-content: flex-end; gap: 8px;">
+                <button class="btn btn-primary" onclick="confirmSelectedSeriesProposal()">✅ 선택한 안으로 Series Bible & 떡밥 원장 확정</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Section 2: Confirmed Series Bible, Plot Thread Matrix & Episode Outlines -->
+          <div id="seriesBibleCard" class="card" style="display: none;">
+            <div class="card-title">
+              <span id="seriesBibleHeaderTitle">2단계: 확정된 Series Bible · 떡밥 원장 · 화별 구성</span>
+              <span id="seriesThreadAuditBadge" style="font-size: 11px; font-weight: 600;"></span>
+            </div>
+            <div id="seriesEngineSummary" style="font-size: 12px; background: var(--surface-variant); padding: 10px 12px; border-radius: 6px; margin-bottom: 12px; line-height: 1.55;"></div>
+            <div style="font-size: 13px; font-weight: 700; margin-bottom: 6px;">🧵 Plot Thread Matrix (떡밥 투하·격화·회수 원장)</div>
+            <div id="seriesPlotThreadsBox" style="overflow-x: auto; margin-bottom: 14px;"></div>
+            <div style="font-size: 13px; font-weight: 700; margin-bottom: 6px;">📋 전체 화별 아웃라인 & 클리프행어 설계표</div>
+            <div id="seriesOutlinesBox" style="overflow-x: auto; margin-bottom: 14px;"></div>
+            <details style="margin-top: 8px;">
+              <summary style="font-size: 12px; font-weight: 700; cursor: pointer; color: var(--google-blue);">📒 Continuity Ledger (인물 지식·위치·소품 연속성 장부 보기)</summary>
+              <div id="seriesLedgerBox" style="margin-top: 8px; overflow-x: auto;"></div>
+            </details>
+            <div id="seriesGlobalReviewBox" style="margin-top: 12px; display: none;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- TAB 1: 대본 (Screenplay) -->
     <div id="tab-screenplay" class="tab-panel active">
       <div class="panel-split">
@@ -632,7 +830,7 @@
         <!-- Right: Screenplay Text Editor (Direct editing & Feedback) -->
         <div class="card" style="display: flex; flex-direction: column; height: 100%;">
           <div class="card-title">
-            <span>대본 편집기 (Screenplay .fountain / .txt)</span>
+            <span id="screenplayEditorTitle">대본 편집기 (Screenplay .fountain / .txt)</span>
             <div style="display: flex; gap: 8px; align-items: center;">
               <button class="btn btn-secondary btn-step" onclick="saveScreenplay()">💾 대본 저장</button>
               <button id="btnGenerateBibleFromScript" class="btn btn-primary btn-step" onclick="generateBibleFromScript()">
@@ -641,6 +839,15 @@
                 <span id="txtStep2Tab1">Step 2: 바이블·브레이크다운 생성</span>
               </button>
             </div>
+          </div>
+          <!-- Series Episode Handoff & Local Review Context Strip (Hidden in One-Shot mode) -->
+          <div id="seriesEpisodeContextBar" style="display: none; background: #f8f9fa; border: 1px solid #d2e3fc; border-radius: 6px; padding: 10px 12px; margin-bottom: 10px; font-size: 12px;">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
+              <strong id="seriesEpCtxTitle" style="color: #1967d2;">EP001</strong>
+              <div id="seriesEpScoreChips" style="display: flex; gap: 6px; flex-wrap: wrap;"></div>
+              <button class="btn btn-primary" style="font-size: 11px; padding: 4px 10px;" onclick="draftCurrentSeriesEpisode()">✍️ 이 화 AI 집필 & 검수</button>
+            </div>
+            <div id="seriesEpCtxMeta" style="color: var(--text-secondary); line-height: 1.45;"></div>
           </div>
           <textarea id="screenplayEditor" class="code-editor" placeholder="Title: 대본 제목&#10;&#10;EXT. 골목길 - 밤&#10;..."></textarea>
           <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px;">
@@ -858,14 +1065,88 @@
 
   <!-- New Drama Project Modal -->
   <div id="newProjectModal" class="modal-overlay">
-    <div class="modal-box">
+    <div class="modal-box" style="max-width: 500px;">
       <div class="modal-header">
         <span>새 드라마 프로젝트 생성</span>
         <button onclick="closeNewProjectModal()" style="background: none; border: none; font-size: 18px; cursor: pointer;">&times;</button>
       </div>
-      <div class="modal-body">
-        <label style="font-size: 13px; font-weight: 600; display: block; margin-bottom: 6px;">프로젝트 영문 식별자 (폴더명):</label>
-        <input type="text" id="newProjectNameInput" class="select-input" style="width: 100%;" placeholder="예: revenge_heiress" />
+      <div class="modal-body" style="display: flex; flex-direction: column; gap: 12px;">
+        <div>
+          <label style="font-size: 12px; font-weight: 600; display: block; margin-bottom: 6px;">프로젝트 유형:</label>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <label style="display: flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600;">
+              <input type="radio" name="newProjectType" value="oneshot" checked onchange="toggleSeriesCreateOptions()" />
+              🎬 단편 (One-Shot · 1화)
+            </label>
+            <label style="display: flex; align-items: center; gap: 6px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; cursor: pointer; font-size: 12px; font-weight: 600;">
+              <input type="radio" name="newProjectType" value="series" onchange="toggleSeriesCreateOptions()" />
+              📺 시리즈 (Series · 5~30화)
+            </label>
+          </div>
+        </div>
+        <div>
+          <label style="font-size: 12px; font-weight: 600; display: block; margin-bottom: 6px;">프로젝트 식별자 (폴더명):</label>
+          <input type="text" id="newProjectNameInput" class="select-input" style="width: 100%;" placeholder="예: 14_shadow_audit" />
+        </div>
+        <div>
+          <label style="font-size: 12px; font-weight: 600; display: block; margin-bottom: 6px;">비주얼 세계관 유형 (인물·의상·배경 톤):</label>
+          <select id="newProjectVisualStyle" class="select-input" style="width: 100%;">
+            <option value="all_three">🎨 3유형 1안씩 비교 (시리즈 추천: 서양풍·중국풍·한국풍)</option>
+            <option value="korean_realistic" selected>🇰🇷 한국풍 — 찐 한국 실사 드라마</option>
+            <option value="western_rofan">🏰 서양풍 — 유럽 로판·황실 귀족 (제복·드레스·궁전)</option>
+            <option value="chinese_glam">✨ 중국풍 — 꽃미남·꽃미녀 초호화 재벌 웹드</option>
+          </select>
+        </div>
+        <div id="seriesCreateOptions" style="display: none; flex-direction: column; gap: 10px; background: #f8f9fa; padding: 12px; border-radius: 8px; border: 1px solid var(--border);">
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <div>
+              <label style="font-size: 11px; font-weight: 600; display: block; margin-bottom: 4px;">총 화수 (5~30화):</label>
+              <input type="number" id="newSeriesEpCount" class="select-input" style="width: 100%;" value="8" min="5" max="30" />
+            </div>
+            <div>
+              <label style="font-size: 11px; font-weight: 600; display: block; margin-bottom: 4px;">편당 목표 길이:</label>
+              <select id="newSeriesDuration" class="select-input" style="width: 100%;">
+                <option value="60">60초 (초압축)</option>
+                <option value="75" selected>75초 (권장)</option>
+                <option value="90">90초 (감정 심화)</option>
+              </select>
+            </div>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <div>
+              <label style="font-size: 11px; font-weight: 600; display: block; margin-bottom: 4px;">기획 진입 방식:</label>
+              <select id="newSeriesEntryMode" class="select-input" style="width: 100%;">
+                <option value="ideation">레퍼런스/아이디어 발상</option>
+                <option value="manuscript_split">기존 원고 분석·분할</option>
+              </select>
+            </div>
+            <div>
+              <label style="font-size: 11px; font-weight: 600; display: block; margin-bottom: 4px;">장르 프리셋:</label>
+              <select id="newSeriesGenre" class="select-input" style="width: 100%;">
+                <option value="custom">자유 장르 (AI 3색 추천)</option>
+                <option value="revenge_reversal">사이다 복수/역전</option>
+                <option value="office_catharsis">오피스/권력 스릴러</option>
+                <option value="mystery_thriller">미스터리 추적극</option>
+                <option value="contract_romance">계약/비밀 로맨스</option>
+                <option value="warm_twist">눈물 반전/휴먼</option>
+                <option value="senior_dignity">품격 시니어 감정극</option>
+              </select>
+            </div>
+          </div>
+          <div>
+            <label style="font-size: 11px; font-weight: 600; display: block; margin-bottom: 4px;">기존 프로젝트 큰 틀 계승 (선택):</label>
+            <select id="newSeriesBaseProject" class="select-input" style="width: 100%;" onchange="toggleInheritanceModeBox()">
+              <option value="">계승 안 함 (완전 신규 기획)</option>
+            </select>
+          </div>
+          <div id="seriesInheritanceModeBox" style="display: none;">
+            <label style="font-size: 11px; font-weight: 600; display: block; margin-bottom: 4px;">계승 방식:</label>
+            <select id="newSeriesInheritanceMode" class="select-input" style="width: 100%;">
+              <option value="blueprint" selected>🧬 큰 틀(Story Blueprint)만 계승 — 새 스토리 (Anti-Clone)</option>
+              <option value="season2">🔗 시즌 2 연계 — 기존 세계관·인물 이어받기</option>
+            </select>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" onclick="closeNewProjectModal()">취소</button>
@@ -892,12 +1173,22 @@
     }
 
     let currentProject = "dementia_mother_clean_v2";
+    let currentEpisode = "EP001";
+    let projectsMetaCache = [];
+    let selectedSeriesProposalIndex = 0;
     let projectData = {};
     let availableModels = {};
     let projectEpoch = 0;
     let editorProject = null;
     let editorSavedText = "";
     const screenplayDrafts = new Map();
+
+    function isSeriesMode(data = projectData) {
+      return data?.project_meta?.project_type === "series";
+    }
+    function editorScopeKey(projectName = currentProject, episodeId = currentEpisode) {
+      return episodeId && episodeId !== "EP001" ? `${projectName}::${episodeId}` : projectName;
+    }
 
     // Initialization
     window.addEventListener("DOMContentLoaded", async () => {
@@ -1172,20 +1463,84 @@
       if (editor) { editor.value = ""; editor.disabled = true; }
       projectData = {};
       currentProject = projectName;
+      currentEpisode = localStorage.getItem(`short_drama_ep_${projectName}`) || "EP001";
       selectedSynopsisIndex = null;
+      selectedSeriesProposalIndex = 0;
       localStorage.setItem("short_drama_active_project", projectName);
+      await refreshProjectData();
+      if (isSeriesMode() && typeof switchTab === "function") {
+        const savedTab = localStorage.getItem("short_drama_active_tab");
+        const needsSeriesRoom = !projectData.screenplay?.trim() || !projectData.series_data?.series_bible;
+        if (needsSeriesRoom || !savedTab || !document.getElementById(`tab-${savedTab}`)) {
+          switchTab("series-room");
+        }
+      } else if (!isSeriesMode() && typeof switchTab === "function") {
+        const curRoom = document.getElementById("tab-series-room");
+        if (curRoom && curRoom.classList.contains("active")) {
+          switchTab("screenplay");
+        }
+      }
+    }
+
+    async function switchStudioMode(targetMode) {
+      const candidates = (projectsMetaCache || []).filter(m =>
+        targetMode === "series" ? m.project_type === "series" : m.project_type !== "series"
+      );
+      if (candidates.length > 0) {
+        const target = candidates[candidates.length - 1].name;
+        const sel = document.getElementById("projectSelect");
+        if (sel) sel.value = target;
+        await switchProject(target);
+        if (targetMode === "series") switchTab("series-room");
+      } else {
+        openNewProjectModal(targetMode);
+      }
+    }
+
+    async function switchEpisode(episodeId) {
+      if (!episodeId || episodeId === currentEpisode) return;
+      const editor = document.getElementById("screenplayEditor");
+      if (editorProject && editor && editor.value !== editorSavedText) screenplayDrafts.set(editorProject, editor.value);
+      projectEpoch++;
+      editorProject = null;
+      editorSavedText = "";
+      if (editor) { editor.value = ""; editor.disabled = true; }
+      currentEpisode = episodeId;
+      localStorage.setItem(`short_drama_ep_${currentProject}`, episodeId);
       await refreshProjectData();
     }
 
     async function loadProjects() {
       try {
-        const res = await fetch("/api/projects");
-        const projects = await res.json();
+        let projects = [];
+        try {
+          const metaRes = await fetch("/api/projects_meta");
+          if (metaRes.ok) {
+            projectsMetaCache = await metaRes.json();
+            projects = projectsMetaCache.map(m => m.name);
+          }
+        } catch (e) {}
+        if (!projects.length) {
+          const res = await fetch("/api/projects");
+          projects = await res.json();
+          projectsMetaCache = (projects || []).map(name => ({ name, project_type: "oneshot", episode_count: 1 }));
+        }
         const sel = document.getElementById("projectSelect");
         if (!sel || !projects || projects.length === 0) return;
 
-        sel.innerHTML = projects.map(p => `<option value="${p}">${p}</option>`).join("");
-        
+        sel.innerHTML = projectsMetaCache.map(m => {
+          const badge = m.project_type === "series" ? `[시리즈 · ${m.episode_count}화] ` : "[단편] ";
+          return `<option value="${m.name}">${badge}${m.name}</option>`;
+        }).join("");
+
+        const baseSel = document.getElementById("newSeriesBaseProject");
+        if (baseSel) {
+          baseSel.innerHTML = `<option value="">계승 안 함 (완전 신규 기획)</option>` + projectsMetaCache.map(m => {
+            const tag = m.has_blueprint ? " ⭐Blueprint" : (m.project_type === "series" ? " 📺시리즈" : " 🎬단편");
+            return `<option value="${m.name}">${m.name}${tag}</option>`;
+          }).join("");
+        }
+
         // Remember previously selected project in localStorage
         const savedProject = localStorage.getItem("short_drama_active_project");
         let targetProject;
@@ -1212,13 +1567,16 @@
 
     async function refreshProjectData() {
       const requestedProject = currentProject;
+      const requestedEpisode = currentEpisode;
       const requestedEpoch = projectEpoch;
       try {
-        const res = await fetch(`/api/project_data?project=${encodeURIComponent(requestedProject)}`);
+        const url = `/api/project_data?project=${encodeURIComponent(requestedProject)}&episode=${encodeURIComponent(requestedEpisode)}`;
+        const res = await fetch(url);
         const data = await res.json();
-        if (requestedProject !== currentProject || requestedEpoch !== projectEpoch || data.project !== requestedProject) return;
+        if (requestedProject !== currentProject || requestedEpisode !== currentEpisode || requestedEpoch !== projectEpoch || data.project !== requestedProject) return;
         projectData = data;
         if (data.provider_settings) applyProjectProviderSettings(data.provider_settings);
+        if (typeof renderSeriesChromeAndRoom === "function") renderSeriesChromeAndRoom();
         renderScreenplayTab();
         renderBreakdownTab();
         renderAssetsTab();
@@ -1367,10 +1725,11 @@
 
     function renderScreenplayTab() {
       const editor = document.getElementById("screenplayEditor");
-      if (editorProject === currentProject && editor.value !== editorSavedText) screenplayDrafts.set(currentProject, editor.value);
+      const scopeKey = editorScopeKey(currentProject, currentEpisode);
+      if (editorProject === scopeKey && editor.value !== editorSavedText) screenplayDrafts.set(scopeKey, editor.value);
       editorSavedText = projectData.screenplay || "";
-      editor.value = screenplayDrafts.has(currentProject) ? screenplayDrafts.get(currentProject) : editorSavedText;
-      editorProject = currentProject;
+      editor.value = screenplayDrafts.has(scopeKey) ? screenplayDrafts.get(scopeKey) : editorSavedText;
+      editorProject = scopeKey;
       editor.disabled = false;
       renderProposalsOnly();
     }
@@ -1388,22 +1747,24 @@
     async function saveScreenplay() {
       const content = document.getElementById("screenplayEditor")?.value || "";
       const savingProject = currentProject;
-      if (editorProject !== savingProject) { showToast("프로젝트 대본을 불러온 후 저장해 주세요.", "warning"); return; }
+      const savingEpisode = currentEpisode;
+      const scopeKey = editorScopeKey(savingProject, savingEpisode);
+      if (editorProject !== scopeKey) { showToast("프로젝트 대본을 불러온 후 저장해 주세요.", "warning"); return; }
       try {
         const res = await fetch("/api/save_screenplay", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ project: savingProject, content })
+          body: JSON.stringify({ project: savingProject, episode: savingEpisode, content })
         });
         const data = await res.json();
         if (res.ok && data.success) {
-          if (currentProject === savingProject && editorProject === savingProject) {
+          if (currentProject === savingProject && currentEpisode === savingEpisode && editorProject === scopeKey) {
             projectEpoch++;
             projectData.screenplay = content;
             editorSavedText = content;
-            screenplayDrafts.delete(savingProject);
+            screenplayDrafts.delete(scopeKey);
           }
-          showToast("대본이 저장되었습니다!", "success");
+          showToast(`${isSeriesMode() ? savingEpisode + ' ' : ''}대본이 저장되었습니다!`, "success");
         } else {
           showToast("대본 저장 실패: " + (data.error || "알 수 없는 오류"), "error");
         }
@@ -1482,6 +1843,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             project: currentProject,
+            episode: currentEpisode,
             segment_id: segmentId,
             model: selectedImgModel,
             video_model: document.getElementById("globalVideoModel")?.value
@@ -1506,6 +1868,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             project: currentProject,
+            episode: currentEpisode,
             segment_id: segmentId,
             model: selectedVidModel,
             image_model: document.getElementById("globalImageModel")?.value
@@ -1564,7 +1927,7 @@
         const res = await fetch("/api/bridge/generate_bible_breakdown", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ project: currentProject, episode: "EP001" })
+          body: JSON.stringify({ project: currentProject, episode: currentEpisode })
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
@@ -1879,7 +2242,7 @@
       const res = await fetch("/api/save_breakdown", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project: currentProject, episode: "EP001", breakdown_data: breakdown })
+        body: JSON.stringify({ project: currentProject, episode: currentEpisode, breakdown_data: breakdown })
       });
       const data = await res.json();
       if (data.success) showToast("수정한 브레이크다운이 성공적으로 저장되었습니다!", "success");
@@ -1897,7 +2260,7 @@
         const res = await fetch("/api/bridge/breakdown_feedback", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ project: currentProject, episode: "EP001", feedback: fb })
+          body: JSON.stringify({ project: currentProject, episode: currentEpisode, feedback: fb })
         });
         const data = await res.json();
         if (!res.ok || !data.success) {
@@ -2078,7 +2441,7 @@
         const res = await fetch('/api/flow_generation_mode', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ project: currentProject, segment_id: segmentId, mode })
+          body: JSON.stringify({ project: currentProject, episode: currentEpisode, segment_id: segmentId, mode })
         });
         const data = await res.json();
         if (!data.success) throw new Error(data.error || '저장 실패');
@@ -2143,7 +2506,7 @@
 
     async function saveContinuityMode(segmentId, mode) {
       try {
-        const res = await fetch('/api/continuity', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({project:currentProject, segment_id:segmentId, mode})});
+        const res = await fetch('/api/continuity', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({project:currentProject, episode:currentEpisode, segment_id:segmentId, mode})});
         const data = await res.json();
         if (!data.success) throw new Error(data.error || '저장 실패');
         showToast(`${segmentId} 시작 화면 설정 저장됨. 다시 렌더링하면 적용됩니다.`, 'info');
@@ -2202,7 +2565,8 @@
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ 
-          project: currentProject, 
+          project: currentProject,
+          episode: currentEpisode,
           img_model: selectedImgModel, 
           vid_model: selectedVidModel 
         })
@@ -2271,7 +2635,7 @@
       const res = await fetch("/api/run_stage", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project: currentProject, stage, model: targetModel, image_model: selectedImgModel, video_model: selectedVidModel, skip_existing: skipExisting })
+        body: JSON.stringify({ project: currentProject, episode: currentEpisode, stage, model: targetModel, image_model: selectedImgModel, video_model: selectedVidModel, skip_existing: skipExisting })
       });
       const data = await res.json();
       if (data.success) {
@@ -2285,25 +2649,60 @@
       }
     }
 
-    function openNewProjectModal() {
-      document.getElementById("newProjectModal").classList.add("active");
+    function toggleSeriesCreateOptions() {
+      const checked = document.querySelector('input[name="newProjectType"]:checked')?.value || "oneshot";
+      const box = document.getElementById("seriesCreateOptions");
+      if (box) box.style.display = checked === "series" ? "flex" : "none";
+      const vs = document.getElementById("newProjectVisualStyle");
+      if (vs) vs.value = checked === "series" ? "all_three" : "korean_realistic";
+    }
+    function toggleInheritanceModeBox() {
+      const base = document.getElementById("newSeriesBaseProject")?.value || "";
+      const box = document.getElementById("seriesInheritanceModeBox");
+      if (box) box.style.display = base ? "block" : "none";
+    }
+    function openNewProjectModal(defaultType = null) {
+      if (defaultType === "series" || defaultType === "oneshot") {
+        const radio = document.querySelector(`input[name="newProjectType"][value="${defaultType}"]`);
+        if (radio) radio.checked = true;
+      }
+      const modal = document.getElementById("newProjectModal");
+      if (modal) modal.classList.add("active");
+      toggleSeriesCreateOptions();
+      toggleInheritanceModeBox();
     }
     function closeNewProjectModal() {
-      document.getElementById("newProjectModal").classList.remove("active");
+      const modal = document.getElementById("newProjectModal");
+      if (modal) modal.classList.remove("active");
     }
     async function submitCreateProject() {
-      const name = document.getElementById("newProjectNameInput").value;
+      const name = document.getElementById("newProjectNameInput")?.value?.trim();
       if (!name) return;
+      const project_type = document.querySelector('input[name="newProjectType"]:checked')?.value || "oneshot";
+      const visual_style = document.getElementById("newProjectVisualStyle")?.value || "korean_realistic";
+      const payload = { name, project_type, visual_style };
+      if (project_type === "series") {
+        payload.episode_count = parseInt(document.getElementById("newSeriesEpCount")?.value || "8", 10);
+        payload.target_duration = parseInt(document.getElementById("newSeriesDuration")?.value || "75", 10);
+        payload.entry_mode = document.getElementById("newSeriesEntryMode")?.value || "ideation";
+        payload.genre_preset = document.getElementById("newSeriesGenre")?.value || "custom";
+        payload.base_project = document.getElementById("newSeriesBaseProject")?.value || null;
+        payload.inheritance_mode = document.getElementById("newSeriesInheritanceMode")?.value || "blueprint";
+      }
       const res = await fetch("/api/create_project", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name })
+        body: JSON.stringify(payload)
       });
       const data = await res.json();
       if (data.success) {
         localStorage.setItem("short_drama_active_project", data.project);
+        if (project_type === "series") {
+          localStorage.setItem("short_drama_active_tab", "series-room");
+        }
         closeNewProjectModal();
         await loadProjects();
+        showToast(project_type === "series" ? `📺 시리즈 프로젝트 '${data.project}' 생성 완료!` : `🎬 단편 프로젝트 '${data.project}' 생성 완료!`, "success");
       } else {
         showToast(data.error || "프로젝트 생성 실패", "error");
       }
@@ -2454,17 +2853,28 @@
       setInterval(async () => {
         // Skip refreshing if user is actively typing in textarea to avoid overwriting cursor
         const activeElem = document.activeElement;
-        const isEditing = activeElem && (activeElem.id === "screenplayEditor" || activeElem.id === "refNotesInput" || activeElem.id === "scriptFeedbackInput");
+        const isEditing = activeElem && (activeElem.id === "screenplayEditor" || activeElem.id === "refNotesInput" || activeElem.id === "scriptFeedbackInput" || activeElem.id === "seriesNotesInput" || activeElem.id === "seriesProposalFeedbackInput");
         
         const requestedProject = currentProject;
+        const requestedEpisode = currentEpisode;
         const requestedEpoch = projectEpoch;
+        const expectedScope = editorScopeKey(requestedProject, requestedEpisode);
         try {
-          const res = await fetch(`/api/project_data?project=${encodeURIComponent(requestedProject)}`);
+          const res = await fetch(`/api/project_data?project=${encodeURIComponent(requestedProject)}&episode=${encodeURIComponent(requestedEpisode)}`);
           const newData = await res.json();
-          if (requestedProject !== currentProject || requestedEpoch !== projectEpoch || newData.project !== requestedProject || editorProject !== requestedProject) return;
+          if (requestedProject !== currentProject || requestedEpisode !== currentEpisode || requestedEpoch !== projectEpoch || newData.project !== requestedProject || editorProject !== expectedScope) return;
           
           // Generate a state hash that tracks file change timestamps / URLs
           const newHash = JSON.stringify({
+            episode: newData.episode || requestedEpisode,
+            project_type: newData.project_meta?.project_type || 'oneshot',
+            series_props_count: (newData.series_data?.series_proposals?.proposals || []).length,
+            series_props_fb: newData.series_data?.series_proposals?.last_feedback || '',
+            series_bible_title: newData.series_data?.series_bible?.title || '',
+            series_ledger_ep: newData.series_data?.continuity_ledger?.latest_episode || '',
+            series_ep_review: newData.series_data?.episode_review?.overall_score || '',
+            series_global_rev: newData.series_data?.global_review?.verdict || '',
+            series_drafted: newData.series_data?.health?.drafted_count || 0,
             screenplay_len: (newData.screenplay || '').length,
             screenplay_head: (newData.screenplay || '').slice(0, 120),
             bible_title: newData.bible?.title || '',
@@ -2494,6 +2904,7 @@
             lastDataHash = newHash;
             projectData = newData;
 
+            if (typeof renderSeriesChromeAndRoom === "function") renderSeriesChromeAndRoom();
             // Update proposals immediately
             renderProposalsOnly();
 
@@ -2532,6 +2943,433 @@
         `;
         applyBtn.style.display = "none";
       }
+    }
+
+    /* =====================================================================
+       Series Mode UI Renderer & Actions (Isolated — Hidden in One-Shot mode)
+       ===================================================================== */
+    function escSeriesHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderSeriesChromeAndRoom() {
+      const seriesOn = isSeriesMode();
+      const btnOneShot = document.getElementById("btnModeOneShot");
+      const btnSeries = document.getElementById("btnModeSeries");
+      if (btnOneShot && btnSeries) {
+        btnOneShot.style.background = seriesOn ? "transparent" : "var(--google-blue)";
+        btnOneShot.style.color = seriesOn ? "var(--text-secondary)" : "#fff";
+        btnSeries.style.background = seriesOn ? "var(--google-blue)" : "transparent";
+        btnSeries.style.color = seriesOn ? "#fff" : "var(--text-secondary)";
+      }
+      const tabBtnRoom = document.getElementById("tabBtnSeriesRoom");
+      const banner = document.getElementById("seriesModeBanner");
+      const ctxBar = document.getElementById("seriesEpisodeContextBar");
+      const epTitleSpan = document.getElementById("screenplayEditorTitle");
+
+      if (tabBtnRoom) tabBtnRoom.style.display = seriesOn ? "inline-flex" : "none";
+      if (banner) banner.style.display = seriesOn ? "flex" : "none";
+      if (ctxBar) ctxBar.style.display = seriesOn ? "block" : "none";
+      if (epTitleSpan) {
+        epTitleSpan.innerText = seriesOn
+          ? `에피소드 대본 편집기 (${currentEpisode} · Fountain)`
+          : "대본 편집기 (Screenplay .fountain / .txt)";
+      }
+      if (!seriesOn) return;
+
+      const meta = projectData.project_meta || {};
+      const sd = projectData.series_data || {};
+      const epCount = meta.episode_count || 8;
+      const metaPill = document.getElementById("seriesMetaPill");
+      const styleLabels = {
+        all_three: "🎨 3유형 비교",
+        korean_realistic: "🇰🇷 한국풍 실사",
+        western_rofan: "🏰 서양풍 로판",
+        chinese_glam: "✨ 중국풍 꽃미남",
+      };
+      const styleLabel = styleLabels[meta.visual_style] || "🇰🇷 한국풍 실사";
+      if (metaPill) metaPill.innerText = `📺 SERIES · ${epCount}화 · ${styleLabel}`;
+      const vsSel = document.getElementById("seriesVisualStyleSelect");
+      if (vsSel && meta.visual_style) vsSel.value = meta.visual_style;
+
+      const bpPill = document.getElementById("seriesBlueprintPill");
+      if (bpPill) {
+        if (meta.base_project) {
+          bpPill.style.display = "inline-flex";
+          bpPill.innerText = meta.inheritance_mode === "season2"
+            ? `🔗 시즌2 계승: ${meta.base_project}`
+            : `🧬 Blueprint 계승: ${meta.base_project}`;
+        } else if (sd.story_blueprint) {
+          bpPill.style.display = "inline-flex";
+          bpPill.innerText = `🧬 Story Blueprint 보유`;
+        } else {
+          bpPill.style.display = "none";
+        }
+      }
+
+      // Episode switcher pills + batch dropdowns
+      const health = sd.health || {};
+      const epHealthMap = new Map((health.episodes || []).map(e => [e.episode_id, e]));
+      const strip = document.getElementById("seriesEpisodeStrip");
+      const epIds = Array.from({ length: epCount }, (_, i) => `EP${String(i + 1).padStart(3, "0")}`);
+      if (strip) {
+        strip.innerHTML = epIds.map(epId => {
+          const st = epHealthMap.get(epId) || {};
+          const dotClass = st.has_cut ? "cut" : (st.has_script ? "drafted" : "");
+          const scoreLabel = typeof st.overall_score === "number" ? ` ${st.overall_score}` : "";
+          return `<button type="button" class="ep-pill ${epId === currentEpisode ? "active" : ""}" onclick="switchEpisode('${epId}')">
+            <span class="ep-dot ${dotClass}"></span>${epId}${scoreLabel}
+          </button>`;
+        }).join("");
+      }
+
+      const bStart = document.getElementById("seriesBatchStart");
+      const bEnd = document.getElementById("seriesBatchEnd");
+      if (bStart && bEnd && bStart.options.length !== epIds.length) {
+        const opts = epIds.map(id => `<option value="${id}">${id}</option>`).join("");
+        bStart.innerHTML = opts;
+        bEnd.innerHTML = opts;
+        bStart.value = epIds[0];
+        bEnd.value = epIds[Math.min(2, epIds.length - 1)];
+      }
+
+      const healthBadge = document.getElementById("seriesHealthBadge");
+      if (healthBadge) {
+        const avg = health.average_episode_score != null ? ` · 평균 ${health.average_episode_score}/10` : "";
+        healthBadge.innerText = `집필 ${health.drafted_count || 0}/${epCount}화${avg}`;
+      }
+
+      const inhInfo = document.getElementById("seriesInheritanceInfo");
+      if (inhInfo) {
+        if (meta.base_project) {
+          inhInfo.style.display = "block";
+          inhInfo.innerHTML = meta.inheritance_mode === "season2"
+            ? `<strong>🔗 시즌 2 연계 활성:</strong> <code>${escSeriesHtml(meta.base_project)}</code>의 세계관·인물을 이어받아 기획합니다.`
+            : `<strong>🧬 큰 틀(Story Blueprint) 계승 활성:</strong> <code>${escSeriesHtml(meta.base_project)}</code>의 흥행 구조·훅 리듬만 계승하며 인물·소재 복제는 자동 차단(Anti-Clone)됩니다.`;
+        } else {
+          inhInfo.style.display = "none";
+        }
+      }
+
+      renderSeriesProposals(sd);
+      renderSeriesBibleAndLedger(sd);
+      renderSeriesEpisodeContextBar(sd);
+    }
+
+    function selectSeriesProposal(idx) {
+      selectedSeriesProposalIndex = idx;
+      renderSeriesProposals(projectData.series_data || {});
+    }
+
+    function renderSeriesProposals(sd) {
+      const box = document.getElementById("seriesProposalsContainer");
+      const actions = document.getElementById("seriesProposalActions");
+      const auditBadge = document.getElementById("seriesPropAuditBadge");
+      if (!box) return;
+
+      const sp = sd.series_proposals;
+      const proposals = sp?.proposals || [];
+      if (!proposals.length) {
+        if (actions) actions.style.display = "none";
+        if (auditBadge) auditBadge.innerText = "";
+        return;
+      }
+
+      const rev = sp.review || {};
+      if (auditBadge) {
+        auditBadge.style.color = rev.passed ? "#137333" : "#b3261e";
+        auditBadge.innerText = rev.summary || "";
+      }
+      if (actions) actions.style.display = "flex";
+
+      const propStyleBadges = {
+        western_rofan: { label: "🏰 서양풍 로판", bg: "#fef7e0", fg: "#b06000" },
+        chinese_glam: { label: "✨ 중국풍 꽃미남", bg: "#fce8e6", fg: "#c5221f" },
+        korean_realistic: { label: "🇰🇷 한국풍 실사", bg: "#e8f0fe", fg: "#1967d2" },
+      };
+
+      box.innerHTML = proposals.map((p, idx) => {
+        const eng = p.series_engine || {};
+        const fun = p.fun_and_hooks || {};
+        const arc = p.season_arc || {};
+        const plan = p.episode_plan || [];
+        const vsBadge = propStyleBadges[p.visual_style] || null;
+        return `
+          <div class="series-prop-card ${idx === selectedSeriesProposalIndex ? "selected" : ""}" onclick="selectSeriesProposal(${idx})">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+              <strong style="font-size:14px;">안 ${idx + 1}: ${escSeriesHtml(p.title)}</strong>
+              <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                ${vsBadge ? `<span class="score-chip" style="background:${vsBadge.bg}; color:${vsBadge.fg};">${vsBadge.label}</span>` : ""}
+                <span class="score-chip">${escSeriesHtml(p.genre_engine)}</span>
+                <span class="score-chip" style="background:#e8f0fe; color:#1967d2;">훅: ${escSeriesHtml(p.hook_type)}</span>
+              </div>
+            </div>
+            <div style="font-size:12px; color:var(--text-main); margin-bottom:6px;">${escSeriesHtml(p.logline)}</div>
+            <div style="font-size:11px; color:var(--text-secondary); line-height:1.5; background:#f8f9fa; padding:8px; border-radius:6px; margin-bottom:6px;">
+              <div><strong>⚡ 1화 0~3초 훅:</strong> ${escSeriesHtml(fun.cold_open_0_3s)}</div>
+              <div><strong>🎯 핵심 질문:</strong> ${escSeriesHtml(eng.central_question)}</div>
+              <div><strong>🏁 최종 결말 앵커:</strong> ${escSeriesHtml(eng.ending_anchor)}</div>
+              <div><strong>🔥 시즌 아크:</strong> ${escSeriesHtml(arc.act1_setup)} → ${escSeriesHtml(arc.midpoint_reversal)} → ${escSeriesHtml(arc.act3_climax)}</div>
+            </div>
+            <details onclick="event.stopPropagation()">
+              <summary style="font-size:11px; font-weight:600; color:var(--google-blue); cursor:pointer;">📋 전체 ${plan.length}화 구성 & 클리프행어 표 펼치기</summary>
+              <table class="series-table" style="margin-top:6px;">
+                <thead><tr><th>화</th><th>제목</th><th>핵심 줄거리</th><th>재미/반전</th><th>엔딩 클리프행어</th></tr></thead>
+                <tbody>
+                  ${plan.map(ep => `<tr>
+                    <td><strong>${escSeriesHtml(ep.episode_id)}</strong></td>
+                    <td>${escSeriesHtml(ep.title)}</td>
+                    <td>${escSeriesHtml(ep.summary)}</td>
+                    <td>${escSeriesHtml(ep.fun_twist_beat || ep.phase_result)}</td>
+                    <td><strong>[${escSeriesHtml(ep.cliffhanger_type || "Hard")}]</strong> ${escSeriesHtml(ep.cliffhanger)}</td>
+                  </tr>`).join("")}
+                </tbody>
+              </table>
+            </details>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderSeriesBibleAndLedger(sd) {
+      const card = document.getElementById("seriesBibleCard");
+      if (!card) return;
+      const sb = sd.series_bible;
+      if (!sb) { card.style.display = "none"; return; }
+      card.style.display = "block";
+
+      const eng = sb.series_engine || {};
+      const engBox = document.getElementById("seriesEngineSummary");
+      if (engBox) {
+        engBox.innerHTML = `
+          <div><strong>제목:</strong> ${escSeriesHtml(sb.title)} — ${escSeriesHtml(sb.logline)}</div>
+          <div><strong>대립 명제:</strong> ${escSeriesHtml(eng.debatable_theme)}</div>
+          <div><strong>핵심 질문:</strong> ${escSeriesHtml(eng.central_question)} | <strong>결말 앵커:</strong> ${escSeriesHtml(eng.ending_anchor)}</div>
+        `;
+      }
+
+      const ta = sd.health?.thread_audit;
+      const taBadge = document.getElementById("seriesThreadAuditBadge");
+      if (taBadge && ta) {
+        taBadge.style.color = ta.passed ? "#137333" : "#b3261e";
+        taBadge.innerText = ta.passed ? `✅ 떡밥 ${ta.thread_count}개 정합성 통과` : `⚠️ 떡밥 오류 ${ta.blocker_count + ta.major_count}건`;
+      }
+
+      const ledger = sd.continuity_ledger || {};
+      const ptBox = document.getElementById("seriesPlotThreadsBox");
+      if (ptBox) {
+        const threads = sb.plot_threads || [];
+        ptBox.innerHTML = `<table class="series-table">
+          <thead><tr><th>ID</th><th>떡밥</th><th>투하</th><th>격화</th><th>회수</th><th>부채/대가</th><th>장부 상태</th></tr></thead>
+          <tbody>${threads.map(t => {
+            const st = (ledger.plot_threads || {})[t.id] || {};
+            return `<tr>
+              <td><strong>${escSeriesHtml(t.id)}</strong></td>
+              <td><strong>${escSeriesHtml(t.title)}</strong><br><span style="color:var(--text-secondary);">${escSeriesHtml(t.description)}</span></td>
+              <td>${escSeriesHtml(t.planted_ep)}</td>
+              <td>${escSeriesHtml((t.escalated_eps || []).join(", ") || "-")}</td>
+              <td><strong>${escSeriesHtml(t.payoff_ep)}</strong></td>
+              <td>${escSeriesHtml(t.debt_note || "-")}</td>
+              <td><span class="score-chip">${escSeriesHtml(st.status || "planned")}</span></td>
+            </tr>`;
+          }).join("")}</tbody></table>`;
+      }
+
+      const outBox = document.getElementById("seriesOutlinesBox");
+      if (outBox) {
+        const outlines = sb.episode_outlines || [];
+        const epHealthMap = new Map((sd.health?.episodes || []).map(e => [e.episode_id, e]));
+        outBox.innerHTML = `<table class="series-table">
+          <thead><tr><th>화</th><th>오프닝 훅(0~3초)</th><th>핵심 사건 & 앵커</th><th>엔딩 클리프행어</th><th>강도</th><th>상태/액션</th></tr></thead>
+          <tbody>${outlines.map(o => {
+            const h = epHealthMap.get(o.episode_id) || {};
+            return `<tr>
+              <td><strong>${escSeriesHtml(o.episode_id)}</strong><br>${escSeriesHtml(o.title)}</td>
+              <td>${escSeriesHtml(o.opening_hook)}</td>
+              <td>${escSeriesHtml(o.summary)}<br><span style="color:var(--text-secondary);">앵커: ${escSeriesHtml(o.realism_anchor)}</span></td>
+              <td><strong>[${escSeriesHtml(o.cliffhanger_type)}]</strong> ${escSeriesHtml(o.cliffhanger)}</td>
+              <td>${escSeriesHtml(o.emotional_intensity)}/10</td>
+              <td>
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                  <span style="font-size:11px;">${h.has_script ? `✅ 대본 (${h.overall_score ?? "-"}/10)` : "미집필"}</span>
+                  <button class="btn btn-secondary" style="font-size:11px; padding:2px 6px;" onclick="switchEpisode('${o.episode_id}'); switchTab('screenplay');">열기</button>
+                </div>
+              </td>
+            </tr>`;
+          }).join("")}</tbody></table>`;
+      }
+
+      const lgBox = document.getElementById("seriesLedgerBox");
+      if (lgBox) {
+        const chars = ledger.characters || {};
+        lgBox.innerHTML = `<table class="series-table">
+          <thead><tr><th>인물</th><th>위치 / 의상</th><th>감정</th><th>알고 있음 (Knows)</th><th>아직 모름 (Leak 금지)</th></tr></thead>
+          <tbody>${Object.entries(chars).map(([cid, c]) => `<tr>
+            <td><strong>${escSeriesHtml(cid)}</strong></td>
+            <td>${escSeriesHtml(c.location)} / ${escSeriesHtml(c.wardrobe)}</td>
+            <td>${escSeriesHtml(c.emotion)}</td>
+            <td>${escSeriesHtml((c.knows || []).join(" · ") || "-")}</td>
+            <td style="color:#a50e0e;">${escSeriesHtml((c.does_not_know || []).join(" · ") || "-")}</td>
+          </tr>`).join("")}</tbody></table>`;
+      }
+
+      const grBox = document.getElementById("seriesGlobalReviewBox");
+      if (grBox) {
+        const gr = sd.global_review;
+        if (!gr) { grBox.style.display = "none"; }
+        else {
+          grBox.style.display = "block";
+          const checks = gr.boundary_checks || [];
+          grBox.innerHTML = `
+            <div style="font-size:13px; font-weight:700; margin-bottom:6px;">🌐 Global Boundary Review — 판정: ${escSeriesHtml(gr.verdict)} (연결성 ${escSeriesHtml(gr.overall_cohesion_score)}/10)</div>
+            <div style="font-size:12px; color:var(--text-secondary); margin-bottom:6px;">${escSeriesHtml(gr.summary)}</div>
+            <table class="series-table">
+              <thead><tr><th>경계면</th><th>상태</th><th>점수</th><th>진단 & 수정안</th></tr></thead>
+              <tbody>${checks.map(bc => `<tr>
+                <td><strong>${escSeriesHtml(bc.from_ep)} → ${escSeriesHtml(bc.to_ep)}</strong></td>
+                <td>${escSeriesHtml(bc.status)}</td>
+                <td>${escSeriesHtml(bc.seam_score)}/10</td>
+                <td>${escSeriesHtml(bc.evidence)} ${bc.fix_instruction ? `<br><strong style="color:#a50e0e;">수정:</strong> ${escSeriesHtml(bc.fix_instruction)}` : ""}</td>
+              </tr>`).join("")}</tbody>
+            </table>`;
+        }
+      }
+    }
+
+    function renderSeriesEpisodeContextBar(sd) {
+      const titleEl = document.getElementById("seriesEpCtxTitle");
+      const chipsEl = document.getElementById("seriesEpScoreChips");
+      const metaEl = document.getElementById("seriesEpCtxMeta");
+      if (!titleEl || !chipsEl || !metaEl) return;
+
+      const outlines = sd.series_bible?.episode_outlines || [];
+      const curOutline = outlines.find(o => o.episode_id === currentEpisode);
+      const rev = sd.episode_review;
+
+      titleEl.innerText = curOutline
+        ? `📺 ${currentEpisode}: ${curOutline.title} (${curOutline.cliffhanger_type} Cliff · 강도 ${curOutline.emotional_intensity}/10)`
+        : `📺 ${currentEpisode} (시리즈 기획실에서 Series Bible을 먼저 확정해 주세요)`;
+
+      if (rev && rev.scores) {
+        const s = rev.scores;
+        const mkChip = (label, val) => `<span class="score-chip ${val < 7 ? "warn" : ""}">${label} ${val}</span>`;
+        chipsEl.innerHTML =
+          mkChip("훅", s.opening_hook) +
+          mkChip("재미", s.mid_fun_density) +
+          mkChip("클리프", s.cliffhanger_strength) +
+          mkChip("연결", s.continuity_consistency) +
+          `<span class="score-chip ${rev.needs_rewrite ? "warn" : ""}">총점 ${rev.overall_score}/10 (${escSeriesHtml(rev.verdict)})</span>`;
+      } else {
+        chipsEl.innerHTML = `<span style="font-size:11px; color:var(--text-muted);">미검수</span>`;
+      }
+
+      if (curOutline) {
+        const leakHtml = (rev?.knowledge_leaks || []).length
+          ? `<div style="color:#a50e0e; font-weight:600; margin-top:4px;">⚠️ Knowledge Leak 감지: ${escSeriesHtml(rev.knowledge_leaks.map(l => `${l.character}(${l.violated_secret})`).join(", "))}</div>`
+          : "";
+        metaEl.innerHTML = `
+          <div><strong>0~3초 오프닝 훅:</strong> ${escSeriesHtml(curOutline.opening_hook)}</div>
+          <div><strong>소결과:</strong> ${escSeriesHtml(curOutline.phase_result)} | <strong>엔딩 클리프행어:</strong> ${escSeriesHtml(curOutline.cliffhanger)}</div>
+          ${leakHtml}
+        `;
+      } else {
+        metaEl.innerHTML = "";
+      }
+    }
+
+    async function requestSeriesProposals() {
+      const reference_url = document.getElementById("seriesRefUrlInput")?.value?.trim() || "";
+      const notes = document.getElementById("seriesNotesInput")?.value?.trim() || "";
+      const meta = projectData.project_meta || {};
+      const payload = {
+        project: currentProject,
+        reference_url,
+        notes,
+        reference_text: meta.entry_mode === "manuscript_split" ? notes : "",
+        episode_count: meta.episode_count,
+        target_duration: meta.target_duration,
+        entry_mode: meta.entry_mode,
+        genre_preset: meta.genre_preset,
+        visual_style: document.getElementById("seriesVisualStyleSelect")?.value || meta.visual_style || "korean_realistic",
+        base_project: meta.base_project,
+        inheritance_mode: meta.inheritance_mode,
+      };
+      const res = await fetch("/api/series/proposals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (data.success) showToast("🎬 체계적 3안 시리즈 기획서 생성 시작! 완료 시 자동 표시됩니다.", "info");
+      else showToast("생성 실패: " + (data.error || ""), "error");
+    }
+
+    async function refineSeriesProposalsAction() {
+      const feedback = document.getElementById("seriesProposalFeedbackInput")?.value?.trim() || "";
+      if (!feedback) { showToast("수정 피드백을 입력해 주세요.", "warning"); return; }
+      const res = await fetch("/api/series/refine", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: currentProject, feedback }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        document.getElementById("seriesProposalFeedbackInput").value = "";
+        showToast("✏️ 피드백 반영 3안 리파인 시작!", "info");
+      } else showToast("리파인 실패: " + (data.error || ""), "error");
+    }
+
+    async function confirmSelectedSeriesProposal() {
+      const feedback = document.getElementById("seriesProposalFeedbackInput")?.value?.trim() || "";
+      const res = await fetch("/api/series/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: currentProject, proposal_index: selectedSeriesProposalIndex, feedback }),
+      });
+      const data = await res.json();
+      if (data.success) showToast("📘 Series Bible & 떡밥 원장 & 공용 에셋 동기화 시작!", "info");
+      else showToast("확정 실패: " + (data.error || ""), "error");
+    }
+
+    async function draftCurrentSeriesEpisode() {
+      const feedback = document.getElementById("scriptFeedbackInput")?.value?.trim() || "";
+      const res = await fetch("/api/series/draft_episode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: currentProject, episode: currentEpisode, feedback, auto_review: true, max_rewrites: 1 }),
+      });
+      const data = await res.json();
+      if (data.success) showToast(`✍️ ${currentEpisode} 대본 집필 & 4항목 자동 검수 시작!`, "info");
+      else showToast("집필 실패: " + (data.error || ""), "error");
+    }
+
+    async function runSeriesDraftBatch() {
+      const start_ep = document.getElementById("seriesBatchStart")?.value || "EP001";
+      const end_ep = document.getElementById("seriesBatchEnd")?.value || "EP003";
+      const res = await fetch("/api/series/draft_batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: currentProject, start_ep, end_ep, auto_review: true, max_rewrites: 1 }),
+      });
+      const data = await res.json();
+      if (data.success) showToast(`⚡ ${start_ep}~${end_ep} 순차 배치 집필(화별 체크포인트) 시작!`, "info");
+      else showToast("배치 집필 실패: " + (data.error || ""), "error");
+    }
+
+    async function runSeriesGlobalReview() {
+      const auto_rewrite_affected = !!document.getElementById("seriesAutoRewriteGlobal")?.checked;
+      const res = await fetch("/api/series/global_review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ project: currentProject, auto_rewrite_affected }),
+      });
+      const data = await res.json();
+      if (data.success) showToast("🌐 전회차 경계면 & 떡밥 Global Boundary Review 시작!", "info");
+      else showToast("Global Review 실패: " + (data.error || ""), "error");
     }
   </script>
 </body>

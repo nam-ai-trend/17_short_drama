@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "drama-cli/series/story-blueprint",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "source_project",
+    "genre_family",
+    "hook_dna",
+    "conflict_engine_pattern",
+    "escalation_rhythm",
+    "cliffhanger_patterns",
+    "anti_clone_forbidden_terms"
+  ],
+  "properties": {
+    "source_project": { "type": "string" },
+    "source_summary": { "type": "string" },
+    "genre_family": { "type": "string", "minLength": 1 },
+    "emotional_promise": { "type": "string" },
+    "hook_dna": {
+      "type": "object",
+      "required": ["opening_hook_type", "opening_mechanism", "central_question_pattern"],
+      "properties": {
+        "opening_hook_type": { "type": "string" },
+        "opening_mechanism": { "type": "string" },
+        "central_question_pattern": { "type": "string" }
+      }
+    },
+    "conflict_engine_pattern": { "type": "string", "minLength": 1 },
+    "story_pattern_per_episode": { "type": "string" },
+    "escalation_rhythm": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "required": ["phase", "ratio_range", "emotional_intensity", "structural_goal"],
+        "properties": {
+          "phase": { "type": "string" },
+          "ratio_range": { "type": "string" },
+          "emotional_intensity": { "type": "number", "minimum": 1, "maximum": 10 },
+          "structural_goal": { "type": "string" }
+        }
+      }
+    },
+    "cliffhanger_patterns": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string" }
+    },
+    "information_tools": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "anti_clone_forbidden_terms": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  }
+}
+

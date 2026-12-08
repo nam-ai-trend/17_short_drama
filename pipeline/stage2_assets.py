@@ -44,6 +44,65 @@ def character_sheet_layout(master_path: Union[str, Path], items: List[Dict[str, 
         raise RuntimeError(f'{path.name}: 캐릭터 시트 또는 인물 목록이 변경되어 배치를 검증할 수 없습니다. 마스터 시트를 다시 생성하거나 확인해 주세요.')
     return CHARACTER_LAYOUT
 
+def plan_character_sheet_groups(project_dir: Union[str, Path], items: List[Dict[str, Any]]) -> List[Tuple[Path, List[Dict[str, Any]]]]:
+    """Plan Append-Only character master sheet pages.
+
+    Locked existing pages (whose manifest item_ids are still a subset of `items` and whose
+    PNG hash is valid) stay immutable so adding new cast in later Series episodes appends a
+    fresh page (`master_characters_sheet_2.png`, ...) instead of invalidating page 1.
+    """
+    assets = Path(project_dir) / 'assets'
+    by_id = {x.get('id'): x for x in items if isinstance(x, dict) and x.get('id')}
+    locked_pages: List[Tuple[Path, List[Dict[str, Any]]]] = []
+    covered_ids = set()
+
+    # Check existing sequential pages 1, 2, 3...
+    page_num = 1
+    while True:
+        suffix = '' if page_num == 1 else f'_{page_num}'
+        path = assets / f'master_characters_sheet{suffix}.png'
+        manifest = character_sheet_manifest_path(path)
+        if not path.is_file() or not manifest.is_file():
+            break
+        try:
+            data = read_json(manifest)
+            m_ids = list(data.get('item_ids') or [])
+            if (
+                data.get('layout') == CHARACTER_LAYOUT
+                and m_ids
+                and all(cid in by_id and cid not in covered_ids for cid in m_ids)
+                and data.get('sha256') == hashlib.sha256(path.read_bytes()).hexdigest()
+            ):
+                locked_pages.append((path, [by_id[cid] for cid in m_ids]))
+                covered_ids.update(m_ids)
+                page_num += 1
+                continue
+        except Exception:
+            pass
+        # Mismatch on an existing page -> fall back to standard fixed chunking so mismatch errors still surface
+        locked_pages = []
+        covered_ids = set()
+        break
+
+    remaining = [x for x in items if x.get('id') not in covered_ids]
+    if not locked_pages:
+        pages: List[Tuple[Path, List[Dict[str, Any]]]] = []
+        for offset in range(0, len(items), MAX_CHARACTERS_PER_SHEET):
+            group = items[offset:offset + MAX_CHARACTERS_PER_SHEET]
+            suffix = '' if offset == 0 else f'_{offset // MAX_CHARACTERS_PER_SHEET + 1}'
+            pages.append((assets / f'master_characters_sheet{suffix}.png', group))
+        return pages
+
+    pages = list(locked_pages)
+    next_num = len(locked_pages) + 1
+    for offset in range(0, len(remaining), MAX_CHARACTERS_PER_SHEET):
+        group = remaining[offset:offset + MAX_CHARACTERS_PER_SHEET]
+        suffix = '' if next_num == 1 else f'_{next_num}'
+        pages.append((assets / f'master_characters_sheet{suffix}.png', group))
+        next_num += 1
+    return pages
+
+
 def existing_character_sheet_pages(project_dir: Union[str, Path], items: List[Dict[str, Any]]):
     """Use the legacy whole sheet when no format manifest exists; never guess its layout."""
     assets = Path(project_dir) / 'assets'
@@ -53,14 +112,12 @@ def existing_character_sheet_pages(project_dir: Union[str, Path], items: List[Di
     if not character_sheet_manifest_path(first).exists():
         return [(first, items, 'legacy')]
     pages = []
-    for offset in range(0, len(items), MAX_CHARACTERS_PER_SHEET):
-        group = items[offset:offset + MAX_CHARACTERS_PER_SHEET]
-        suffix = '' if offset == 0 else f'_{offset // MAX_CHARACTERS_PER_SHEET + 1}'
-        path = assets / f'master_characters_sheet{suffix}.png'
+    for path, group in plan_character_sheet_groups(project_dir, items):
         if not path.is_file() or not character_sheet_manifest_path(path).is_file():
             raise RuntimeError(f'{path.name}: 캐릭터 마스터 시트 또는 배치 기록이 없습니다.')
         pages.append((path, group, character_sheet_layout(path, group)))
     return pages
+
 
 def slice_project_master_assets(project_dir, bible, asset_type):
     project = Path(project_dir)
@@ -83,8 +140,48 @@ def slice_project_master_assets(project_dir, bible, asset_type):
         out.extend(slice_master_sheet(path, group, project, asset_type, 'base' if asset_type == 'scenes' else 'sheet', character_layout=layout))
     return out
 
-def validate_master_assets(project_dir: Union[str, Path]) -> None:
-    """Require valid master sheets and their sliced references before keyframe generation."""
+
+def _episode_required_asset_ids(project: Path, bible: Dict[str, Any], episode_id: str) -> Dict[str, set]:
+    """Resolve the asset IDs actually needed for `episode_id` in Series mode."""
+    ep_id = episode_id.strip().upper()
+    bd_path = project / 'episodes' / ep_id / 'breakdown.json'
+    if bd_path.is_file():
+        try:
+            bd = read_json(bd_path)
+            chars, scenes, props = set(), set(), set()
+            for seg in bd.get('segments') or []:
+                if not isinstance(seg, dict):
+                    continue
+                if seg.get('location'):
+                    scenes.add(str(seg['location']))
+                for cid in seg.get('characters') or []:
+                    chars.add(str(cid))
+                for pid in seg.get('props') or []:
+                    props.add(str(pid))
+            return {'characters': chars, 'scenes': scenes, 'props': props}
+        except Exception:
+            pass
+
+    req = {'characters': set(), 'scenes': set(), 'props': set()}
+    for cat in ('characters', 'scenes', 'props'):
+        for item in bible.get(cat) or []:
+            if not isinstance(item, dict) or not item.get('id'):
+                continue
+            appears = item.get('appears_in')
+            if not appears or ep_id in appears:
+                req[cat].add(item['id'])
+    return req
+
+
+def validate_master_assets(project_dir: Union[str, Path], episode_id: Optional[str] = None) -> None:
+    """Require valid master sheets and their sliced references before keyframe generation.
+
+    In One-Shot mode (or when `episode_id` is None), validates every asset in bible.json.
+    In Series mode with `episode_id`, validates only assets appearing in that episode so
+    later-episode cast additions never block earlier episodes.
+    """
+    from pipeline.project_meta import is_series_project
+
     project = Path(project_dir)
     bible_path = project / 'bible.json'
     if not bible_path.is_file():
@@ -92,13 +189,40 @@ def validate_master_assets(project_dir: Union[str, Path]) -> None:
     bible = read_json(bible_path)
     if not any(bible.get(category) for category in ('characters', 'scenes', 'props')):
         raise RuntimeError('마스터 시트 생성 후 키프레임을 생성해 주세요. 바이블에 인물·장소·소품이 없습니다.')
+
+    series_scoped = bool(episode_id and is_series_project(project))
+    required_ids = _episode_required_asset_ids(project, bible, episode_id) if series_scoped else None
+
     missing = []
     for category, label, kind in [('characters', '인물', 'sheet'), ('scenes', '장소', 'base'), ('props', '소품', 'sheet')]:
-        items = bible.get(category) or []
+        all_items = bible.get(category) or []
+        if not all_items:
+            continue
+        items = (
+            [x for x in all_items if x.get('id') in required_ids[category]]
+            if series_scoped and required_ids is not None
+            else all_items
+        )
         if not items:
             continue
         try:
-            masters = existing_character_sheet_pages(project, items) if category == 'characters' else [(project / 'assets' / f'master_{category}_sheet.png', items, 'legacy')]
+            if category == 'characters':
+                if series_scoped:
+                    # Only verify the character master sheet pages that cover this episode's characters
+                    planned = plan_character_sheet_groups(project, all_items)
+                    req_set = {x.get('id') for x in items}
+                    masters = []
+                    for p_path, p_group in planned:
+                        if any(x.get('id') in req_set for x in p_group):
+                            if not p_path.is_file():
+                                raise RuntimeError(f'{p_path.name} missing')
+                            if character_sheet_manifest_path(p_path).is_file():
+                                character_sheet_layout(p_path, p_group)
+                            masters.append((p_path, p_group, CHARACTER_LAYOUT))
+                else:
+                    masters = existing_character_sheet_pages(project, items)
+            else:
+                masters = [(project / 'assets' / f'master_{category}_sheet.png', items, 'legacy')]
             for master, _, _ in masters:
                 with Image.open(master) as img:
                     img.verify()
@@ -564,7 +688,11 @@ def prepare_assets(project_dir: Union[str, Path], bible_data: Dict[str, Any]) ->
             "face_prompt": face_prompt,
             "sheet_prompt": sheet_prompt,
             "face_status": resolve_asset_image(project_dir, "characters", c_id, "face"),
-            "sheet_status": resolve_asset_image(project_dir, "characters", c_id, "sheet")
+            "sheet_status": resolve_asset_image(project_dir, "characters", c_id, "sheet"),
+            "variants_status": {
+                vid: resolve_variant_image(project_dir, "characters", c_id, vid)
+                for vid in (char.get("variants") or {}).keys()
+            },
         }
         write_json(c_folder / "metadata.json", meta)
         results["characters"][c_id] = meta
@@ -599,7 +727,24 @@ def prepare_assets(project_dir: Union[str, Path], bible_data: Dict[str, Any]) ->
         results["scenes"][s_id] = meta
 
     # Props (Hero Objects)
-    tone = bible_data.get("tone", "Realistic emotional drama")
+    from pipeline.project_meta import get_visual_style_spec
+    vstyle = get_visual_style_spec(proj, for_rendering=True)
+    base_tone = bible_data.get("tone", "Realistic emotional drama")
+    tone = (
+        f"{base_tone} | {vstyle['lighting_directive']}"
+        if vstyle.get("id") != "korean_realistic"
+        else base_tone
+    )
+    char_tone = (
+        f"{base_tone} | {vstyle['character_directive']} | {vstyle['lighting_directive']}"
+        if vstyle.get("id") != "korean_realistic"
+        else base_tone
+    )
+    scene_tone = (
+        f"{base_tone} | {vstyle['scene_directive']} | {vstyle['lighting_directive']}"
+        if vstyle.get("id") != "korean_realistic"
+        else base_tone
+    )
     for prop in bible_data.get("props", []):
         p_id = prop.get("id")
         if not p_id:
@@ -624,14 +769,13 @@ def prepare_assets(project_dir: Union[str, Path], bible_data: Dict[str, Any]) ->
         write_json(p_folder / "metadata.json", meta)
         results["props"][p_id] = meta
 
-    # Consolidated 3 Master Sheets Plan (1 Character Sheet, 1 Scene Sheet, 1 Prop Sheet in 16:9)
+    # Consolidated 3 Master Sheets Plan (Append-Only pages for characters in 16:9)
     master_sheets = {}
     if bible_data.get("characters"):
         pages = []
-        for page_index in range(0, len(bible_data['characters']), MAX_CHARACTERS_PER_SHEET):
-            page = build_master_sheet_prompt('characters', bible_data['characters'][page_index:page_index + MAX_CHARACTERS_PER_SHEET], tone=tone)
-            suffix = '' if page_index == 0 else f'_{page_index // MAX_CHARACTERS_PER_SHEET + 1}'
-            page['target_path'] = str(assets_dir / f'master_characters_sheet{suffix}.png')
+        for target_path, group in plan_character_sheet_groups(proj, bible_data['characters']):
+            page = build_master_sheet_prompt('characters', group, tone=char_tone)
+            page['target_path'] = str(target_path)
             page['slice_kind'] = 'sheet'
             page['character_layout'] = CHARACTER_LAYOUT
             pages.append(page)
@@ -640,7 +784,7 @@ def prepare_assets(project_dir: Union[str, Path], bible_data: Dict[str, Any]) ->
         master_sheets["characters"] = char_master
 
     if bible_data.get("scenes"):
-        scene_master = build_master_sheet_prompt("scenes", bible_data["scenes"], tone=tone)
+        scene_master = build_master_sheet_prompt("scenes", bible_data["scenes"], tone=scene_tone)
         scene_master["target_path"] = str(assets_dir / "master_scenes_sheet.png")
         scene_master["slice_kind"] = "base"
         master_sheets["scenes"] = scene_master
@@ -676,5 +820,18 @@ def resolve_asset_image(project_dir: Union[str, Path], asset_type: str, asset_id
                 "filename": candidate.name
             }
 
+    return {"exists": False, "source": "needs_generation", "path": None}
+
+
+def resolve_variant_image(project_dir: Union[str, Path], asset_type: str, asset_id: str, variant_id: str) -> Dict[str, Any]:
+    """Resolve an incremental outfit/state variant image under assets/<type>/<id>/variants/<variant_id>.*"""
+    proj = Path(project_dir)
+    var_dir = proj / "assets" / asset_type / asset_id / "variants"
+    if not var_dir.exists():
+        return {"exists": False, "source": "needs_generation", "path": None}
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        cand = var_dir / f"{variant_id}{ext}"
+        if cand.exists() and cand.stat().st_size > 0:
+            return {"exists": True, "source": "variant_override", "path": cand, "filename": cand.name}
     return {"exists": False, "source": "needs_generation", "path": None}
 
