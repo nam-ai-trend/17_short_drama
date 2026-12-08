@@ -29,7 +29,7 @@ def load_continuity_plan(project_dir, episode_id):
     if not breakdown_path.exists() or not plan_path.exists():
         return None
     plan = read_json(plan_path)
-    return plan if plan.get('policy_version') == 7 and plan.get('breakdown_hash') == _digest(read_json(breakdown_path)) else None
+    return plan if plan.get('policy_version') == 9 and plan.get('breakdown_hash') == _digest(read_json(breakdown_path)) else None
 
 def _visible(shot):
     return list(dict.fromkeys(shot.get('characters') or []))
@@ -39,8 +39,8 @@ def _pair(previous, current):
     last = previous_shots[-1] if previous_shots else {}
     first = current_shots[0] if current_shots else {}
     return {'previous_id': previous['id'], 'current_id': current['id'],
-            'previous': {'location':previous.get('location'), 'heading':previous.get('scene_heading'), 'visible':_visible(last), 'ending':previous.get('exit_state'), 'shot':last},
-            'current': {'location':current.get('location'), 'heading':current.get('scene_heading'), 'time':current.get('time'), 'visible':_visible(first), 'starting':current.get('first_state'), 'shot':first}}
+            'previous': {'location':previous.get('location'), 'heading':previous.get('scene_heading'), 'visible':_visible(last), 'segment_characters':list(dict.fromkeys(previous.get('characters') or [])), 'ending':previous.get('exit_state'), 'shot':last},
+            'current': {'location':current.get('location'), 'heading':current.get('scene_heading'), 'time':current.get('time'), 'visible':_visible(first), 'segment_characters':list(dict.fromkeys(current.get('characters') or [])), 'starting':current.get('first_state'), 'shot':first}}
 
 def _has_time_jump_evidence(before, after):
     """Find explicit cues, never treat their absence as proof of continuity."""
@@ -87,8 +87,12 @@ def _validate_pair(pair, result):
         old, new = before['shot'], after['shot']
         if not all(old.get(k) and new.get(k) for k in ('size','angle')):
             return '샷 크기 또는 각도 정보가 없어 동일 구도인지 확인할 수 없습니다.'
-        if sorted(before['visible']) != sorted(after['visible']) or any(old.get(k) and new.get(k) and old[k] != new[k] for k in ('size','angle')):
-            return '화면 인물 또는 구도가 달라 마지막 프레임을 그대로 사용할 수 없습니다.'
+        prev_chars = set(before['visible']) | set(before.get('segment_characters') or [])
+        curr_chars = set(after['visible'])
+        # Allow previous_frame when continuing within the already-present cast in the same room (prevents awkward jump-cuts).
+        # Only require state_reference when a brand-new character enters or a dramatic 2-step angle/size cut is explicitly requested.
+        if not curr_chars or not curr_chars.issubset(prev_chars):
+            return '이전 장면에 없던 새 인물이 등장하여 마지막 프레임을 그대로 사용할 수 없습니다.'
     return None
 
 def _prompt(pair, correction=''):
@@ -96,9 +100,9 @@ def _prompt(pair, correction=''):
             'previous_id, current_id와 previous_visible/current_visible은 입력에서 정확히 복사한다. '
             'temporal_relation은 continuous_time(대화·사건이 시간 경과 없이 바로 이어짐), time_jump(시간 경과·회상·날짜 변경), unknown(불확실) 중 하나다. '
             '카메라 구도, 화면 인물 또는 대사 화자가 바뀌는 것은 시간 전환이 아니다. '
-            '같은 장소·같은 시각의 같은 화면이 실제로 바로 이어질 때만 previous_frame, '
-            '같은 장소·같은 시각에 화면 인물이나 구도가 바뀌면 state_reference를 선택한다. '
-            '장소 또는 시각이 바뀌면 keyframe, 판단이 불확실하면 needs_review를 선택한다. '
+            '어정쩡한 점프컷을 절대 만들지 마라: 같은 장소·같은 시각에서 이전 장면에 이미 함께 있던 인물(visible 또는 segment_characters)이 비슷한 샷 사이즈로 동작을 이어갈 때는 무조건 previous_frame(이전 끝 프레임 직접 연결)을 선택한다. '
+            '같은 장소·같은 시각이지만 ① 이전 장면에 없던 새 인물이 합류하거나 ② 미디엄/와이드 ↔ 단독 클로즈업/로우앵글/리버스 샷처럼 2단계 이상 과감하게 구도가 바뀔 때만 state_reference(이전 끝 프레임 참고 새 구도)를 선택한다. '
+            '장소 또는 시각이 바뀌는 씬 전환일 때만 keyframe, 판단이 불확실하면 needs_review를 선택한다. '
             '비슷한 DAY 표기만으로 같은 시각이라 단정하지 말고 앞뒤 동작을 확인한다. '
             '같은 장소·동일 시각인데 화면 인물만 바뀌었다는 이유로 keyframe을 선택하지 않는다. '
             '같은 장소에서 time_jump는 회상·다음날·몇 시간 후 등 명시된 시간 경과 근거가 있을 때만 사용한다. 근거가 없다면 unknown과 needs_review를 선택한다. '
@@ -141,7 +145,7 @@ def ensure_continuity_plan(project_dir, episode_id, classify=None, log_fn=None):
             mode_label = {'previous_frame':'마지막 프레임 연결', 'state_reference':'이전 영상 참고 새 구도', 'keyframe':'독립 키프레임', 'needs_review':'수동 확인 필요'}[mode]
             reason = f'{pair["previous_id"]} 끝 화면({prev_visible}) → {pair["current_id"]} 시작 화면({next_visible}): {mode_label}.'
         decisions[current['id']] = {'mode':mode, 'reason':reason, 'previous_segment_id':previous['id']}
-    plan = {'policy_version':7, 'breakdown_hash':_digest(breakdown), 'decisions':decisions}
+    plan = {'policy_version':9, 'breakdown_hash':_digest(breakdown), 'decisions':decisions}
     write_json(ep / 'continuity_plan.json', plan)
     return plan
 

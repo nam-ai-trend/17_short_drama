@@ -833,11 +833,155 @@ def get_video_duration(video_path: Union[str, Path], ffprobe_bin: Optional[str] 
     except Exception:
         return 5.0
 
+def _resolve_playback_speed(
+    project_dir: Union[str, Path],
+    playback_speed: Optional[float],
+    config: Dict[str, Any],
+) -> float:
+    """Resolve safe playback speed in [0.5, 2.0] (1.0 = normal, 1.2 = snappy Shorts 1.2x)."""
+    val = playback_speed
+    if val is None:
+        settings_path = Path(project_dir) / "provider_settings.json"
+        if settings_path.is_file():
+            try:
+                val = read_json(settings_path).get("playback_speed")
+            except Exception:
+                val = None
+    if val is None:
+        val = config.get("video", {}).get("playback_speed", 1.0)
+    try:
+        speed = float(val)
+    except (TypeError, ValueError):
+        speed = 1.0
+    if not (0.5 <= speed <= 2.0):
+        speed = 1.0
+    return round(speed, 3)
+
+
+def generate_episode_qa_report(
+    project_dir: Union[str, Path],
+    episode_id: str,
+    segments: List[Dict[str, Any]],
+    take_by_seg: Dict[str, Path],
+    dialogue_review: List[Dict[str, Any]],
+    playback_speed: float = 1.0,
+    ffmpeg_bin: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Automatic post-render QA gate for Stage 5/6:
+    1) Dialogue STT QA: flag any segment with needs_review, end_cut_risk, or similarity < 0.85.
+    2) Visual Continuity Grid: extract first/last frames of each take and stitch a contact sheet
+       (episodes/<EP>/qa_frames/continuity_grid.jpg) so seam jumps are immediately inspectable.
+    """
+    proj = Path(project_dir)
+    ep_dir = proj / "episodes" / episode_id
+    cut_dir = ensure_dir(ep_dir / "cut")
+    qa_dir = ensure_dir(ep_dir / "qa_frames")
+
+    dialogue_failures: List[Dict[str, Any]] = []
+    for item in dialogue_review or []:
+        sim = float(item.get("similarity", 1.0))
+        if item.get("needs_review") or item.get("end_cut_risk") or sim < 0.85:
+            dialogue_failures.append({
+                "segment_id": item.get("segment_id"),
+                "similarity": sim,
+                "end_cut_risk": bool(item.get("end_cut_risk")),
+                "needs_review": bool(item.get("needs_review")),
+                "expected": item.get("expected", ""),
+                "transcribed": item.get("transcribed", ""),
+            })
+
+    grid_path: Optional[Path] = None
+    extracted_pairs: List[Tuple[str, Path, Path]] = []
+    if ffmpeg_bin:
+        for seg in segments:
+            sid = seg.get("id")
+            src = take_by_seg.get(sid)
+            if not src or not src.is_file():
+                continue
+            f_img = qa_dir / f"{sid}_first.jpg"
+            l_img = qa_dir / f"{sid}_last.jpg"
+            try:
+                subprocess.run(
+                    [ffmpeg_bin, "-y", "-v", "error", "-i", str(src), "-frames:v", "1", str(f_img)],
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                subprocess.run(
+                    [ffmpeg_bin, "-y", "-v", "error", "-sseof", "-0.2", "-i", str(src), "-frames:v", "1", str(l_img)],
+                    check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                )
+                if f_img.is_file() and l_img.is_file():
+                    extracted_pairs.append((sid, f_img, l_img))
+            except Exception:
+                continue
+
+        if extracted_pairs:
+            try:
+                tile_w, tile_h = 220, 390
+                cols = len(extracted_pairs)
+                sheet = Image.new("RGB", (tile_w * cols, tile_h * 2), (18, 18, 22))
+                for idx, (_, f_img, l_img) in enumerate(extracted_pairs):
+                    with Image.open(f_img) as im_f, Image.open(l_img) as im_l:
+                        sheet.paste(im_f.convert("RGB").resize((tile_w, tile_h)), (idx * tile_w, 0))
+                        sheet.paste(im_l.convert("RGB").resize((tile_w, tile_h)), (idx * tile_w, tile_h))
+                grid_path = qa_dir / "continuity_grid.jpg"
+                sheet.save(grid_path, format="JPEG", quality=88)
+            except Exception:
+                grid_path = None
+
+    seam_luminance_checks: List[Dict[str, Any]] = []
+    luminance_failures: List[Dict[str, Any]] = []
+    loc_by_seg = {seg.get("id"): str(seg.get("location") or "").strip().lower() for seg in segments}
+    if len(extracted_pairs) >= 2:
+        from PIL import ImageStat
+        for idx in range(len(extracted_pairs) - 1):
+            prev_sid, _, prev_last = extracted_pairs[idx]
+            curr_sid, curr_first, _ = extracted_pairs[idx + 1]
+            same_loc = bool(loc_by_seg.get(prev_sid) and loc_by_seg.get(prev_sid) == loc_by_seg.get(curr_sid))
+            try:
+                with Image.open(prev_last) as im_p, Image.open(curr_first) as im_c:
+                    prev_luma = round(float(ImageStat.Stat(im_p.convert("L")).mean[0]), 2)
+                    curr_luma = round(float(ImageStat.Stat(im_c.convert("L")).mean[0]), 2)
+                delta = round(curr_luma - prev_luma, 2)
+                entry = {
+                    "from_seg": prev_sid,
+                    "to_seg": curr_sid,
+                    "same_location": same_loc,
+                    "prev_luma": prev_luma,
+                    "curr_luma": curr_luma,
+                    "delta_luma": delta,
+                    "passed": (not same_loc) or (abs(delta) <= 18.0),
+                }
+                seam_luminance_checks.append(entry)
+                if not entry["passed"]:
+                    luminance_failures.append(entry)
+            except Exception:
+                continue
+
+    report = {
+        "episode_id": episode_id,
+        "playback_speed": playback_speed,
+        "segments_checked": len(segments),
+        "dialogue_checked": len(dialogue_review or []),
+        "dialogue_passed": len(dialogue_failures) == 0,
+        "dialogue_failures": dialogue_failures,
+        "luminance_passed": len(luminance_failures) == 0,
+        "seam_luminance_checks": seam_luminance_checks,
+        "luminance_failures": luminance_failures,
+        "continuity_grid_path": str(grid_path) if grid_path else None,
+        "passed": len(dialogue_failures) == 0 and len(luminance_failures) == 0,
+    }
+    report_path = cut_dir / "qa_report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return report
+
+
 def build_final_cut(
     project_dir: Union[str, Path],
     episode_id: str,
     burn_subtitles: bool = True,
-    trim_silence: bool = True
+    trim_silence: bool = True,
+    playback_speed: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Concatenates takes using FFmpeg (with smart lead/tail silence trimming for tight Shorts pacing)
@@ -909,6 +1053,7 @@ def build_final_cut(
     review_path.write_text(json.dumps(dialogue_review, ensure_ascii=False, indent=2), encoding="utf-8")
 
     target_fps = int(config.get("video", {}).get("fps", 24))
+    speed = _resolve_playback_speed(proj, playback_speed, config)
 
     # Smart silence trimming: trim excessive dead-air before/after dialogue per segment for snappy Shorts pacing
     final_concat_files: List[Path] = []
@@ -926,6 +1071,10 @@ def build_final_cut(
         if trim_silence and seg_id in speech_bounds and seg.get("dialogue"):
             f_start, l_end = speech_bounds[seg_id]
             t_start, t_end = compute_smart_trim_window(orig_dur, f_start, l_end, is_last_segment=is_last)
+            shots_list = seg.get("shots") or []
+            # Protect intentional silent intro action shots (e.g. character entrance / master wide shot) from being trimmed away
+            if shots_list and not shots_list[0].get("lines"):
+                t_start = 0.0
             if t_start > 0.0 or t_end < (orig_dur - 0.05):
                 trimmed_out = trimmed_dir / f"{seg_id}_trimmed.mp4"
                 trim_cmd = [
@@ -975,6 +1124,12 @@ def build_final_cut(
                 c["start"] = round(seg_offsets[sid] + adj_start, 3)
                 c["end"] = round(seg_offsets[sid] + adj_end, 3)
 
+    # Apply playback speed scaling to subtitle timestamps so SRT/burned captions stay 100% synced
+    if abs(speed - 1.0) > 1e-3 and cues:
+        for c in cues:
+            c["start"] = round(c["start"] / speed, 3)
+            c["end"] = round(max(c["start"] + 0.1, c["end"] / speed), 3)
+
     # Write accurate SRT file matching cues
     srt_lines = []
     for c in cues:
@@ -992,12 +1147,19 @@ def build_final_cut(
     clean_cut_path = cut_dir / "final_cut_clean.mp4"
     final_cut_path = cut_dir / "final_cut.mp4"
 
-    # Concat takes and normalize frame rate to target_fps (24fps cinema standard)
+    # Concat takes, normalize frame rate to target_fps (24fps cinema standard), and apply pitch-preserving speed if != 1.0
     concat_fps_cmd = [
         ffmpeg_bin, "-y",
         "-f", "concat",
         "-safe", "0",
         "-i", str(filelist_path),
+    ]
+    if abs(speed - 1.0) > 1e-3:
+        concat_fps_cmd.extend([
+            "-vf", f"setpts=PTS/{speed:.4f}",
+            "-af", f"atempo={speed:.4f}",
+        ])
+    concat_fps_cmd.extend([
         "-r", str(target_fps),
         "-c:v", "libx264",
         "-pix_fmt", "yuv420p",
@@ -1006,7 +1168,7 @@ def build_final_cut(
         "-c:a", "aac",
         "-b:a", "192k",
         str(clean_cut_path)
-    ]
+    ])
     try:
         subprocess.run(concat_fps_cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     except Exception:
@@ -1021,6 +1183,11 @@ def build_final_cut(
         ]
         subprocess.run(concat_cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
+    qa_report = generate_episode_qa_report(
+        proj, episode_id, segments, take_by_seg, dialogue_review,
+        playback_speed=speed, ffmpeg_bin=ffmpeg_bin,
+    )
+
     result = {
         "success": True,
         "final_cut_path": str(final_cut_path),
@@ -1028,6 +1195,9 @@ def build_final_cut(
         "subtitles_path": str(srt_path),
         "dialogue_review_path": str(review_path),
         "dialogue_warnings": [r for r in dialogue_review if r['needs_review']],
+        "qa_report": qa_report,
+        "qa_report_path": str(cut_dir / "qa_report.json"),
+        "playback_speed": speed,
         "takes_count": len(take_files)
     }
 

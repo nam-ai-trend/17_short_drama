@@ -52,10 +52,11 @@ def recommend_segment_generation_mode(
     Decide whether a Flow segment should execute as `r2v` or `i2v`.
     - `previous_frame` ALWAYS uses `i2v` (anchored directly to extracted final frame of preceding take).
     - Explicit manual override (`r2v` or `i2v`) is honored if the model supports it.
-    - For `keyframe` AND `state_reference` segments on R2V-capable models (e.g. Omni 1.2 Flash, ref_cap >= 5):
-      * Multi-character (2+ characters) or multi-shot (2+ shots) confrontation/angle-change segments
-        default to `r2v` so every character stays 100% locked to their master character sheet across cuts
-        (preventing Flow I2V from inventing strangers for partially occluded/off-frame faces).
+    - `state_reference` defaults to `i2v` (2-step: combine previous final frame + master refs via `i2i`,
+      then anchor the generated continuity keyframe into `i2v` so cuts stay visually continuous).
+    - `keyframe` (scene transitions / opening segment) on R2V-capable models (e.g. Omni 1.2 Flash, ref_cap >= 5):
+      * Multi-character (2+ characters) or multi-shot (2+ shots) scene-opening/transition segments
+        default to `r2v` so every character stays 100% locked to their master character sheet.
       * Single-character, single-shot segments default to `i2v`.
     """
     spec = get_flow_video_spec(video_model)
@@ -70,6 +71,8 @@ def recommend_segment_generation_mode(
             )
         return "r2v"
     if desired == "i2v":
+        return "i2v"
+    if continuity_mode == "state_reference":
         return "i2v"
 
     shots = segment.get("shots") or []
@@ -385,12 +388,34 @@ def _restrictions_block() -> str:
     )
 
 
+def _load_flow_director_skill_body() -> str:
+    """Read `~/.gemini/config/skills/flow-drama-director/SKILL.md` live (stripping YAML frontmatter)."""
+    skill_path = Path.home() / ".gemini" / "config" / "skills" / "flow-drama-director" / "SKILL.md"
+    if not skill_path.is_file():
+        return ""
+    try:
+        raw = skill_path.read_text(encoding="utf-8").strip()
+        if raw.startswith("---"):
+            parts = raw.split("---", 2)
+            if len(parts) == 3:
+                raw = parts[2].strip()
+        return raw
+    except Exception:
+        return ""
+
+
 def build_flow_breakdown_director_brief() -> str:
     """
-    Concise Google Flow (Omni 1.2 Flash) high-tension storyboard rules injected into
+    Google Flow (Omni 1.2 Flash) high-tension storyboard rules injected into
     Stage 3 breakdown `brief` ONLY when the project provider is `flow`.
-    All instructions map cleanly onto existing `breakdown.schema.json` fields.
+    Loads `~/.gemini/config/skills/flow-drama-director/SKILL.md` live so any
+    updates to camera/transition/exposure/QA rules take effect immediately.
     """
+    skill_body = _load_flow_director_skill_body()
+    skill_section = (
+        f"\n[LIVE SKILL DOCUMENT: flow-drama-director/SKILL.md — FOLLOW ALL TRANSITION, CAMERA, EXPOSURE & PACING RULES]\n{skill_body}\n"
+        if skill_body else ""
+    )
     return (
         "\n[GOOGLE FLOW OMNI 1.2 FLASH HIGH-TENSION DIRECTOR RULES — MANDATORY]\n"
         "1. Universal 2-Tier 3D Spatial Lock (CRITICAL — WORKS FOR ANY LOCATION/GENRE):\n"
@@ -418,6 +443,7 @@ def build_flow_breakdown_director_brief() -> str:
         "5. Consistency & R2V/I2V Safety:\n"
         "   - Keep duration strictly integer 3-15s (Omni 1.2 Flash). Keep total distinct assets per segment <=7 (1 location + <=4 characters + <=2 props) so multi-character segments run cleanly in R2V.\n"
         "   - Background extras must never copy any main character's face or hair.\n"
+        + skill_section
     )
 
 
@@ -510,12 +536,14 @@ def build_flow_video_prompt(
         if continuity_mode == "previous_frame":
             blocks.append(
                 "MANDATORY DIRECTION: Anchor the first frame strictly to the supplied initial frame (the exact final frame of the preceding clip). "
-                "Continue the physical motion seamlessly without jarring jumps, frame tearing, or repeating earlier dialogue."
+                "Continue the physical motion seamlessly without jarring jumps, frame tearing, or repeating earlier dialogue. "
+                "EXPOSURE & COLOR-GRADE LOCK: Maintain the exact brightness, shadow depth, contrast, and color temperature of the initial frame throughout the clip — never brighten or shift lighting."
             )
         else:
             blocks.append(
                 "MANDATORY DIRECTION: Anchor the first frame strictly to the supplied initial frame composition, "
-                "then execute smooth, steady, progressive cinematic camera movement without sudden jarring jumps or frame tearing."
+                "then execute smooth, steady, progressive cinematic camera movement without sudden jarring jumps or frame tearing. "
+                "EXPOSURE & COLOR-GRADE LOCK: Maintain the exact brightness, shadow depth, contrast, and color temperature of the initial frame throughout the clip — never brighten or shift lighting."
             )
 
     # 3. Exclusive Cast + Spatial Geometry + Camera Side Lock
@@ -537,7 +565,12 @@ def build_flow_video_prompt(
     # 4. Opening Physical Blocking Snapshot & Continuity Context
     opening = _norm(str(segment.get("first_state") or ""))
     if opening:
-        blocks.append(f"Opening state: {opening}")
+        lock_note = (
+            " Hold this exact 0.0s framing and screen-left/right placement continuously through S1 with zero 0.5s internal re-framing cut or left/right swap."
+            if generation_mode == "r2v"
+            else ""
+        )
+        blocks.append(f"Opening state: {opening}{lock_note}")
     if continuity_context:
         blocks.append(_norm(continuity_context.strip()))
 
@@ -553,9 +586,19 @@ def build_flow_video_prompt(
         if obj_lines:
             blocks.append("\n".join(obj_lines))
 
-    # 7. Pace Tag
+    # 7. Pace Tag & Snappy Delivery Guard
     pace = segment.get("pace") or "tense and building"
     blocks.append(f"Pace: {pace}")
+    blocks.append(
+        "DYNAMIC MOTION & CAMERA ENERGY: Execute decisive, expressive physical acting (sharp head turns, quick eye darts, "
+        "bold hand/prop gestures) and clear, energetic camera motion (assertive push-in, crisp cut transitions, reactive framing) — "
+        "NEVER linger in stiff, static, wooden poses."
+    )
+    if dialogue_lines:
+        blocks.append(
+            "Speech delivery: Brisk, crisp Korean drama pacing — speak immediately at the scheduled start time "
+            "with zero dead-air hesitation, deliver every syllable clearly, and finish cleanly before the clip ends."
+        )
 
     # 8. Micro-Shot Sequence (S1..SN)
     shot_lines = [_norm(line) for line in _format_micro_shots(segment, char_names)]
@@ -590,8 +633,11 @@ def build_flow_state_ref_i2i_prompt(base_keyframe_prompt: str, prior_ref_index: 
     return (
         f"{base_keyframe_prompt}\n"
         f"Reference image {prior_ref_index} is the ACTUAL final frame of the preceding shot. "
-        "Use it ONLY as a continuity anchor for the shared characters' hands, held props, clothing, and room lighting/architecture. "
-        "Do NOT copy its camera angle or frame composition—render the newly requested camera angle cleanly. "
+        "Use it as a strict continuity anchor for the shared characters' hands, held props, clothing, room architecture, AND exact lighting/exposure. "
+        f"STRICT EXPOSURE & COLOR-GRADE LOCK: Match the EXACT overall brightness, shadow depth, contrast, and warm color temperature of Reference image {prior_ref_index}. "
+        "Do NOT brighten the room, do NOT lift dark shadows, do NOT boost HDR/saturation, and do NOT shift the lighting mood between cuts. "
+        "NO AWKWARD JUMP-CUT RULE: Because this is a deliberate cut, change the camera distance and angle decisively (at least a 45-degree angle shift OR a 2-step framing jump such as 3-person medium shot → tight solo close-up / low-angle hero shot). "
+        "Never produce a slightly shifted version of the same framing — either match smoothly or cut boldly. "
         "Keep permanent architectural landmarks spatially consistent while allowing natural perspective change. "
         "Include ONLY the people specified for the current shot; never clone extra background faces."
     )

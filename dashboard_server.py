@@ -531,7 +531,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 for k in (
                     "provider", "video_model", "image_model",
                     "flow_profile", "upscale_master_2k", "remove_watermark",
-                    "jitter_seconds", "flow_resolution",
+                    "jitter_seconds", "flow_resolution", "playback_speed",
                 )
                 if k in body
             }

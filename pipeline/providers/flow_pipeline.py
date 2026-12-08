@@ -310,7 +310,9 @@ def run_flow_stage2_assets(
 
     flow_project_id = ensure_flow_project(proj_dir, project_name, profile=profile, log_fn=log_fn)
     if flow_project_id:
-        save_provider_settings(proj_dir, {"flow_project_id": flow_project_id})
+        save_provider_settings(proj_dir, {"provider": "flow", "flow_project_id": flow_project_id})
+    else:
+        save_provider_settings(proj_dir, {"provider": "flow"})
 
     plan = read_json(plan_file)
     flattened: List[Tuple[str, Dict[str, Any]]] = []
@@ -532,6 +534,28 @@ def run_flow_stage4_keyframes(
 # Stage 5: 2-Step State Reference i2i (Hash-Cached) + Flow Video Takes (i2v / r2v)
 # ---------------------------------------------------------------------------
 
+def _match_exposure_to_reference(
+    target_path: Path,
+    ref_path: Path,
+    log_fn: Optional[Callable[[str], None]] = None,
+) -> None:
+    """Gently align a newly generated i2i keyframe's mean luma to the previous final frame to prevent cut flicker."""
+    try:
+        from PIL import ImageEnhance, ImageStat
+        with Image.open(ref_path) as im_ref, Image.open(target_path) as im_tgt:
+            ref_luma = float(ImageStat.Stat(im_ref.convert("L")).mean[0])
+            tgt_luma = float(ImageStat.Stat(im_tgt.convert("L")).mean[0])
+            if tgt_luma < 5.0 or abs(tgt_luma - ref_luma) <= 6.0:
+                return
+            factor = max(0.72, min(1.35, ref_luma / tgt_luma))
+            adjusted = ImageEnhance.Brightness(im_tgt.convert("RGB")).enhance(factor)
+            adjusted.save(target_path, format="PNG")
+            if log_fn:
+                log_fn(f"💡 노출 자동 매칭 보정: {target_path.name} (luma {tgt_luma:.1f} → {ref_luma:.1f}, factor={factor:.2f})")
+    except Exception:
+        pass
+
+
 def render_flow_state_reference_image(
     project_dir: Union[str, Path],
     project_name: str,
@@ -612,6 +636,7 @@ def render_flow_state_reference_image(
     _normalize_saved_png(target)
     if bool(load_provider_settings(proj_dir).get("remove_watermark", True)):
         _maybe_remove_watermark(target, log_fn=log_fn)
+    _match_exposure_to_reference(target, prev_frame, log_fn=log_fn)
     write_json(manifest, {
         "fingerprint": fingerprint,
         "previous_segment_id": previous_id,
@@ -656,7 +681,9 @@ def run_flow_single_take(
 
     flow_project_id = ensure_flow_project(proj_dir, project_name, profile=profile, log_fn=log_fn)
     if flow_project_id:
-        save_provider_settings(proj_dir, {"flow_project_id": flow_project_id})
+        save_provider_settings(proj_dir, {"provider": "flow", "flow_project_id": flow_project_id})
+    else:
+        save_provider_settings(proj_dir, {"provider": "flow"})
 
     bible = read_json(proj_dir / "bible.json") if (proj_dir / "bible.json").is_file() else {}
     names = {c["id"]: c.get("name", c["id"]) for c in bible.get("characters", []) if isinstance(c, dict) and c.get("id")}
@@ -805,13 +832,35 @@ def run_flow_stage5_takes(
             log_fn(f"✅ {seg_id} 대사 STT 비교 완료.")
 
     if progress_fn:
-        progress_fn(92, "최종 컷 자동 합성 중 (FFmpeg 24fps)...")
+        progress_fn(92, "최종 컷 자동 합성 및 QA 리포트 생성 중 (FFmpeg 24fps)...")
     cut_res = build_final_cut(proj_dir, episode_id, burn_subtitles=True)
     if not cut_res.get("success"):
         raise RuntimeError(f"최종 컷 합성 실패: {cut_res.get('error', '알 수 없는 오류')}")
+    qa_report = cut_res.get("qa_report") or {}
+    if log_fn:
+        speed_val = cut_res.get("playback_speed", 1.0)
+        log_fn(f"⚡ 적용 배속: {speed_val:.2f}x (피치 유지 atempo + 자막 싱크)")
+        failures = qa_report.get("dialogue_failures") or []
+        if failures:
+            bad_ids = ", ".join(f"{f['segment_id']}({f['similarity']:.2f})" for f in failures)
+            log_fn(f"⚠️ [QA 경고] 대사 누락/짤림 의심 씬 발견: {bad_ids} — cut/qa_report.json 확인 필수!")
+        else:
+            log_fn("✅ [QA 통과] 전 씬 대사 발화 STT 일치도 정상 (0.85+).")
+        luma_failures = qa_report.get("luminance_failures") or []
+        if luma_failures:
+            bad_luma = ", ".join(f"{f['from_seg']}→{f['to_seg']}(Δ{f['delta_luma']:+.1f})" for f in luma_failures)
+            log_fn(f"⚠️ [QA 경고] 컷 경계 밝기 급변 감지: {bad_luma} — cut/qa_report.json 확인 필수!")
+        else:
+            log_fn("✅ [QA 통과] 컷 경계 밝기/노출 일관성 정상 (|ΔLuma| ≤ 18).")
+        if qa_report.get("continuity_grid_path"):
+            log_fn(f"🖼️ [QA 시각 그리드] {qa_report['continuity_grid_path']}")
+        log_fn(f"🎉 Flow 최종 컷 완성: {cut_res.get('final_cut_path')}")
     if progress_fn:
         progress_fn(100, "Flow 전체 영상 렌더링 및 24fps 최종 컷 완료")
-    if log_fn:
-        log_fn(f"🎉 Flow 최종 컷 완성: {cut_res.get('final_cut_path')}")
-    return {"rendered": rendered, "skipped": skipped, "final_cut_path": cut_res.get("final_cut_path")}
+    return {
+        "rendered": rendered,
+        "skipped": skipped,
+        "final_cut_path": cut_res.get("final_cut_path"),
+        "qa_report": qa_report,
+    }
 
