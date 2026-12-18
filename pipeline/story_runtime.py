@@ -6,7 +6,7 @@ from typing import Optional, Union
 from pipeline.common import read_json, write_json
 
 
-SUPPORTED_DURATIONS = {30, 60, 90, 120}
+SUPPORTED_DURATIONS = {30, 45, 60, 75, 90, 120}
 
 
 def normalize_target_duration(value: object) -> int:

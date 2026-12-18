@@ -329,24 +329,54 @@ def review_episode_script_deterministic(
                 })
                 break
 
-    # 3. Spoken dialogue budget check (Korean fast drama pace ~4.6 chars/sec)
+    # 3. Spoken dialogue budget & tiki-taka turn density check (Hard QA Gate — prevents dead-air scripts)
     dialogue_blocks = _extract_fountain_dialogue_blocks(text)
     dialogue_chars = sum(len(re.sub(r"\s+", "", b["text"])) for b in dialogue_blocks)
+    turn_count = len(dialogue_blocks)
     est_speech_sec = round(dialogue_chars / 4.6, 1) if dialogue_chars else 0.0
 
-    min_chars = max(70, int(target_duration * 2.0))
+    min_chars = max(90, int(target_duration * 3.2))
     max_chars = int(target_duration * 6.8)
+    min_turns = max(5, int(round(target_duration / 5.5)))
+
     if dialogue_chars < min_chars:
+        deficit = min_chars - dialogue_chars
         issues.append({
-            "severity": "minor",
+            "severity": "blocker",
             "code": f"DET-{ep_id}-SHORT",
-            "message": f"대사량이 목표({target_duration}초) 대비 매우 적습니다 ({dialogue_chars}자, 약 {est_speech_sec}초).",
+            "category": "mid_fun_density",
+            "message": f"대사량이 목표({target_duration}초) 대비 심각하게 부족합니다 ({dialogue_chars}자 / 최소 {min_chars}자, 약 {est_speech_sec}초). 이대로 영상화하면 컷당 4~5초씩 멍 때리는 데드 에어가 발생합니다.",
+            "fix_instruction": f"최소 {deficit}자 이상 대사를 보강해 총 {min_chars}~{int(target_duration * 5.0)}자 범위로 맞추세요. 인물의 반박·끼어들기·물증 추궁·감정 폭발 티키타카를 추가하고 정적 지문을 줄이세요.",
         })
     elif dialogue_chars > max_chars:
         issues.append({
             "severity": "major",
             "code": f"DET-{ep_id}-OVERFLOW",
+            "category": "mid_fun_density",
             "message": f"대사량이 목표({target_duration}초) 대비 과밀합니다 ({dialogue_chars}자, 약 {est_speech_sec}초). 숏폼 호흡에 맞게 압축하세요.",
+            "fix_instruction": f"불필요한 중복 설명을 줄여 {min_chars}~{max_chars}자 이내로 압축하세요.",
+        })
+
+    if turn_count < min_turns:
+        issues.append({
+            "severity": "blocker",
+            "code": f"DET-{ep_id}-SPARSE-TURNS",
+            "category": "mid_fun_density",
+            "message": f"대사 턴 수가 목표({target_duration}초) 대비 너무 적습니다 ({turn_count}턴 / 최소 {min_turns}턴). 1컷 1단문 느린 호흡을 유발합니다.",
+            "fix_instruction": f"대사 턴 수를 최소 {min_turns}턴 이상으로 늘려, 한 인물이 말하면 0.3~0.5초 만에 상대가 즉각 반박·추궁·역공하는 숏폼 티키타카 리듬으로 재구성하세요.",
+        })
+
+    dead_air_stage_hits = re.findall(
+        r"(침묵이\s*흐르|정적이\s*흐르|말없이\s*(바라|노려|응시)|길게\s*(노려|바라|침묵)|한참\s*동안|숨죽인\s*적막)",
+        text,
+    )
+    if len(dead_air_stage_hits) >= 3:
+        issues.append({
+            "severity": "major",
+            "code": f"DET-{ep_id}-DEAD-AIR-STAGE",
+            "category": "mid_fun_density",
+            "message": f"무대사 정적/침묵 지문이 {len(dead_air_stage_hits)}회 과다 사용되었습니다.",
+            "fix_instruction": "불필요한 침묵·노려보기 지문을 삭제하고 즉각적인 대사 공방이나 소품 액션으로 교체하세요.",
         })
 
     # 4. Heuristic Knowledge Leak check:
@@ -431,6 +461,12 @@ def merge_local_review(
     }
     if det_leaks:
         scores["continuity_consistency"] = min(scores["continuity_consistency"], 4.0)
+    has_density_blocker = any(
+        str(i.get("code") or "").endswith(("-SHORT", "-SPARSE-TURNS"))
+        for i in det_issues
+    )
+    if has_density_blocker:
+        scores["mid_fun_density"] = min(scores["mid_fun_density"], 5.5)
 
     overall_score = round(sum(scores.values()) / 4.0, 2)
     llm_issues = list(llm.get("issues") or [])

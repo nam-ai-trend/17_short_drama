@@ -207,6 +207,13 @@ def build_continuity_video_inputs(project_dir, episode_id, tasks, index, mode, m
 
     if index == 0 or mode == 'keyframe':
         start_img = resolve_take_start_image(project_dir, episode_id, tasks, index)
+        if model == 'magi_2' and start_img:
+            # MAGI-2 constraint: start_image cannot be combined with reference media
+            return {
+                'start_image': start_img,
+                'video_references': [],
+                'image_references': []
+            }
         max_refs = 8 if start_img else 9  # Seedance counts start_image toward the 9-image limit
         return {
             'start_image': start_img,
@@ -216,8 +223,8 @@ def build_continuity_video_inputs(project_dir, episode_id, tasks, index, mode, m
     seg_id = tasks[index]['segment_id']
     if mode not in ('previous_frame', 'state_reference'):
         raise ValueError(f'{seg_id}: 알 수 없는 연결 방식: {mode}')
-    if model not in ('seedance_2_0', 'seedance_2_0_mini'):
-        raise RuntimeError(f'{seg_id}: 이전 영상 참조는 현재 Seedance 2.0 및 Mini에서만 지원합니다. 모델 또는 연결 방식을 변경해 주세요.')
+    if model not in ('seedance_2_0', 'seedance_2_0_mini', 'magi_2'):
+        raise RuntimeError(f'{seg_id}: 이전 영상 참조는 현재 Seedance 2.0, Mini, MAGI-2에서만 지원합니다. 모델 또는 연결 방식을 변경해 주세요.')
     previous_id = tasks[index - 1]['segment_id']
     previous = Path(project_dir) / 'episodes' / episode_id / 'takes' / f'{previous_id}_take01.mp4'
     if not previous.is_file() or previous.stat().st_size == 0:
@@ -228,6 +235,13 @@ def build_continuity_video_inputs(project_dir, episode_id, tasks, index, mode, m
 
     if mode == 'previous_frame':
         start_img = extract_previous_end_frame(project_dir, episode_id, seg_id, previous_id)
+        if model == 'magi_2':
+            # MAGI-2 constraint: start_image cannot be combined with reference media
+            return {
+                'start_image': start_img,
+                'video_references': [],
+                'image_references': []
+            }
         max_refs = 8 if start_img else 9
         return {
             'start_image': start_img,
@@ -235,10 +249,10 @@ def build_continuity_video_inputs(project_dir, episode_id, tasks, index, mode, m
             'image_references': _gather_refs(max_refs)
         }
 
-    # In state_reference mode, anchor start_image using keyframe if exists on disk
+    # In state_reference mode, anchor start_image using keyframe if exists on disk (except MAGI-2 which disallows combining start_image + refs)
     ep_dir = Path(project_dir) / 'episodes' / episode_id
     keyframe = ep_dir / 'keyframes' / f'{seg_id}.png'
-    start_img = keyframe if keyframe.is_file() and keyframe.stat().st_size > 0 else None
+    start_img = None if model == 'magi_2' else (keyframe if keyframe.is_file() and keyframe.stat().st_size > 0 else None)
     max_refs = 8 if start_img else 9
     refs = _gather_refs(max_refs)
 

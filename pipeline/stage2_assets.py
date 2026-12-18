@@ -339,7 +339,12 @@ def get_grid_layout_spec(count: int) -> Dict[str, Any]:
         "empty_slots": empty_slots
     }
 
-def build_master_sheet_prompt(asset_type: str, items: List[Dict[str, Any]], tone: str = "Realistic Korean drama") -> Dict[str, Any]:
+def build_master_sheet_prompt(
+    asset_type: str,
+    items: List[Dict[str, Any]],
+    tone: str = "Realistic Korean drama",
+    visual_style: str = "korean_realistic",
+) -> Dict[str, Any]:
     """
     Builds a single consolidated 16:9 master sheet prompt for all characters, scenes, or props,
     engineered with strict solid white panel dividers and safe margins for clean automated cropping.
@@ -360,13 +365,19 @@ def build_master_sheet_prompt(asset_type: str, items: List[Dict[str, Any]], tone
             appearance = item.get("appearance", "")
             look = item.get("look", appearance)
             personality = item.get("personality", "")
-            role_guide = f"Role: {role}. Personality: {personality}. " if role or personality else ""
+            # For Western/non-Korean styles, omit raw Hangul role/personality text so image models don't drift to Korean faces
+            if visual_style == "western_rofan":
+                role_guide = ""
+                if not any(k in appearance.lower() for k in ("caucasian", "european", "british", "western")):
+                    appearance = f"Real live-action Caucasian/European film actor; {appearance}"
+            else:
+                role_guide = f"Role: {role}. Personality: {personality}. " if role or personality else ""
             inner_layout = (
-                "Single unified character cell on a seamless light-grey studio background; no internal dividing lines or labels. "
+                "Single unified live-action studio casting photograph cell on a seamless neutral light-grey photography backdrop; no internal dividing lines or labels. "
                 f"{role_guide}"
-                f"FRONT FACE: left 0%-40%, one large unobstructed front-facing head-and-shoulders portrait ({appearance}); "
-                f"THREE-QUARTER FACE: center 40%-65%, one 45-degree head portrait of the same person ({appearance}); "
-                f"FULL BODY: right 65%-100%, one complete standing front view wearing ({look}), head and shoes visible. "
+                f"FRONT FACE: left 0%-40%, one large unobstructed front-facing head-and-shoulders studio casting photograph ({appearance}); "
+                f"THREE-QUARTER FACE: center 40%-65%, one 45-degree head-and-shoulders studio photograph of the exact same real actor ({appearance}); "
+                f"FULL BODY: right 65%-100%, one complete standing front full-body wardrobe test photograph wearing ({look}), head and shoes visible. "
                 "Keep each view inside its own horizontal zone with clear spacing; never overlap, duplicate, swap positions, or crop the front face."
             )
             inner_layout += (
@@ -411,27 +422,73 @@ def build_master_sheet_prompt(asset_type: str, items: List[Dict[str, Any]], tone
     )
 
     type_title = {
-        "characters": "MASTER MULTI-CHARACTER TURNAROUND MODEL SHEET",
-        "scenes": "MASTER MULTI-LOCATION ENVIRONMENT CONCEPT SHEET (NO PEOPLE)",
-        "props": "MASTER HERO PROPS & OBJECTS CONCEPT SHEET (NO HANDS/PEOPLE)"
-    }.get(asset_type, "MASTER REFERENCE SHEET")
+        "characters": (
+            "LIVE-ACTION FILM CASTING & WARDROBE TEST STUDIO PHOTOGRAPHY SHEET (REAL HUMAN ACTORS)"
+            if visual_style == "western_rofan"
+            else "LIVE-ACTION DRAMA CASTING & WARDROBE STUDIO PHOTOGRAPHY SHEET"
+        ),
+        "scenes": "LIVE-ACTION LOCATION SCOUTING PHOTOGRAPHY SHEET (NO PEOPLE)",
+        "props": "LIVE-ACTION STUDIO HERO PROPS PHOTOGRAPHY SHEET (NO HANDS/PEOPLE)"
+    }.get(asset_type, "MASTER REFERENCE PHOTOGRAPHY SHEET")
+
+    if visual_style == "western_rofan":
+        cinema_header = (
+            "16:9 aspect ratio, authentic raw 35mm live-action British/European period film production photography "
+            "shot on ARRI Alexa & Kodak 35mm lens — real physical actors and real costumes, strictly NO CGI, NO 3D render, NO digital painting, NO illustration"
+        )
+    elif visual_style == "chinese_glam":
+        cinema_header = (
+            "16:9 aspect ratio, authentic live-action high-budget modern C-drama film production photography "
+            "shot on 35mm cinema camera — real human actors, strictly NO CGI, NO 3D render, NO digital painting"
+        )
+    else:
+        cinema_header = (
+            "16:9 aspect ratio, authentic live-action Korean cinema 35mm film production photography — "
+            "real human actors, strictly NO CGI, NO 3D render, NO digital painting"
+        )
 
     type_extra_rule = ""
     if asset_type == "characters":
-        type_extra_rule = (
-            "CRITICAL CAST DIVERSITY & FACIAL ARCHETYPE: Each character MUST possess a distinct, memorable facial bone structure, eye shape (slanted/wide/sharp/monolid), jawline (square/angular/soft), and age-appropriate skin texture matching their narrative role (e.g. sharp intense bone structure for antagonists, grounded natural presence for protagonists, mature character lines for elders). Strictly DO NOT render identical homogeneous K-pop idol faces. "
-        )
+        if visual_style == "western_rofan":
+            type_extra_rule = (
+                "CRITICAL LIVE-ACTION EUROPEAN CASTING & REALISM RULE: Every character MUST be a real, distinct live-action "
+                "Caucasian/European human actor photographed in a physical casting studio on a 35mm camera — real skin pores, "
+                "natural subtle imperfections, realistic flyaway hair strands, natural facial asymmetry, authentic fabric weave "
+                "and wrinkles. Strictly 100% Western European/Caucasian live-action casting — NO CGI, NO 3D game character render, NO digital "
+                "concept art, NO smooth plastic airbrushed skin. Each actor MUST have a distinct European facial bone structure, "
+                "jawline, and eye shape matching their age and narrative role. "
+            )
+        elif visual_style == "chinese_glam":
+            type_extra_rule = (
+                "CRITICAL LIVE-ACTION CASTING & REALISM RULE: Every character MUST be a real, distinct live-action East Asian "
+                "human actor photographed on a 35mm camera with natural skin texture, realistic hair strands, and distinct facial "
+                "bone structure matching their age and role. Strictly NO CGI, NO 3D render, NO digital illustration. "
+            )
+        else:
+            type_extra_rule = (
+                "CRITICAL CAST DIVERSITY & FACIAL ARCHETYPE: Every character MUST be a real live-action Korean human actor "
+                "photographed on a 35mm camera with distinct facial bone structure, eye shape, jawline, and age-appropriate "
+                "natural skin texture matching their narrative role. Strictly NO CGI, NO 3D render, NO identical airbrushed idol faces. "
+            )
     elif asset_type == "scenes":
         type_extra_rule = (
-            "STRICT EMPTY ENVIRONMENT REQUIREMENT: Absolutely NO people, NO persons, NO crowds, NO pedestrians, NO silhouettes, NO human faces, NO human bodies anywhere in the entire sheet. Every location panel must be a completely deserted, vacant background plate. "
+            "STRICT EMPTY ENVIRONMENT REQUIREMENT: Absolutely NO people, NO persons, NO crowds, NO pedestrians, NO silhouettes, NO human faces, NO human bodies anywhere in the entire sheet. Every location panel must be a completely deserted, vacant real-world architectural photograph. "
         )
 
+    # For western_rofan, strip leading Korean tone prefix before the '|' separator so Hangul doesn't pull the image model toward Korean faces
+    effective_tone = tone
+    if visual_style == "western_rofan" and "|" in str(tone):
+        parts = [p.strip() for p in str(tone).split("|") if p.strip()]
+        non_korean_parts = [p for p in parts if not any("\uac00" <= ch <= "\ud7a3" for ch in p)]
+        if non_korean_parts:
+            effective_tone = " | ".join(non_korean_parts)
+
     full_prompt = (
-        f"{type_title} (16:9 aspect ratio, 8k photorealistic Korean cinema production design).\n"
+        f"{type_title} ({cinema_header}).\n"
         f"{divider_instruction}\n"
         f"{type_extra_rule}"
         f"Panel Assignments:\n" + "\n".join(panel_lines) + "\n"
-        f"Overall Style & Tone: {tone}. Ultra-sharp focus, consistent lighting, strictly NO panel numbers, NO header/footer title captions, NO watermarks."
+        f"Overall Style & Tone: {effective_tone}. Natural 35mm optical clarity, authentic real-world photography, consistent soft studio lighting, strictly NO panel numbers, NO header/footer title captions, NO watermarks."
     )
 
     return {
@@ -771,10 +828,11 @@ def prepare_assets(project_dir: Union[str, Path], bible_data: Dict[str, Any]) ->
 
     # Consolidated 3 Master Sheets Plan (Append-Only pages for characters in 16:9)
     master_sheets = {}
+    vstyle_id = vstyle.get("id", "korean_realistic")
     if bible_data.get("characters"):
         pages = []
         for target_path, group in plan_character_sheet_groups(proj, bible_data['characters']):
-            page = build_master_sheet_prompt('characters', group, tone=char_tone)
+            page = build_master_sheet_prompt('characters', group, tone=char_tone, visual_style=vstyle_id)
             page['target_path'] = str(target_path)
             page['slice_kind'] = 'sheet'
             page['character_layout'] = CHARACTER_LAYOUT
@@ -784,13 +842,13 @@ def prepare_assets(project_dir: Union[str, Path], bible_data: Dict[str, Any]) ->
         master_sheets["characters"] = char_master
 
     if bible_data.get("scenes"):
-        scene_master = build_master_sheet_prompt("scenes", bible_data["scenes"], tone=scene_tone)
+        scene_master = build_master_sheet_prompt("scenes", bible_data["scenes"], tone=scene_tone, visual_style=vstyle_id)
         scene_master["target_path"] = str(assets_dir / "master_scenes_sheet.png")
         scene_master["slice_kind"] = "base"
         master_sheets["scenes"] = scene_master
 
     if bible_data.get("props"):
-        prop_master = build_master_sheet_prompt("props", bible_data["props"], tone=tone)
+        prop_master = build_master_sheet_prompt("props", bible_data["props"], tone=tone, visual_style=vstyle_id)
         prop_master["target_path"] = str(assets_dir / "master_props_sheet.png")
         prop_master["slice_kind"] = "sheet"
         master_sheets["props"] = prop_master

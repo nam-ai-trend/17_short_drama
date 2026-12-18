@@ -47,11 +47,14 @@ def recommend_segment_generation_mode(
     continuity_mode: str,
     video_model: str,
     manual_override: Optional[str] = None,
+    previous_segment: Optional[Dict[str, Any]] = None,
 ) -> str:
     """
     Decide whether a Flow segment should execute as `r2v` or `i2v`.
-    - `previous_frame` ALWAYS uses `i2v` (anchored directly to extracted final frame of preceding take).
-    - Explicit manual override (`r2v` or `i2v`) is honored if the model supports it.
+    - Explicit manual override (`r2v` or `i2v`) ALWAYS takes priority (if the model supports it).
+    - `previous_frame` uses `i2v` ONLY when every character in `segment` is already visible in
+      the final shot of `previous_segment`; if any unseen character enters (e.g. close-up -> new speaker),
+      auto-promotes to `r2v` on R2V-capable models so master character sheets prevent face drift.
     - `state_reference` defaults to `i2v` (2-step: combine previous final frame + master refs via `i2i`,
       then anchor the generated continuity keyframe into `i2v` so cuts stay visually continuous).
     - `keyframe` (scene transitions / opening segment) on R2V-capable models (e.g. Omni 1.2 Flash, ref_cap >= 5):
@@ -60,8 +63,6 @@ def recommend_segment_generation_mode(
       * Single-character, single-shot segments default to `i2v`.
     """
     spec = get_flow_video_spec(video_model)
-    if continuity_mode == "previous_frame":
-        return "i2v"
     desired = (manual_override or segment.get("generation_mode") or "").strip().lower()
     if desired == "r2v":
         if not spec.get("supports_r2v", False):
@@ -72,14 +73,30 @@ def recommend_segment_generation_mode(
         return "r2v"
     if desired == "i2v":
         return "i2v"
-    if continuity_mode == "state_reference":
-        return "i2v"
 
     shots = segment.get("shots") or []
     chars = list(dict.fromkeys(
         list(segment.get("characters") or [])
         + [cid for s in shots for cid in (s.get("characters") or [])]
     ))
+
+    if continuity_mode == "previous_frame":
+        # Guard against face drift: if any character in this segment was NOT in the previous segment's final shot,
+        # I2V has no face reference for them — auto-promote to R2V when supported.
+        if previous_segment and spec.get("supports_r2v", False) and spec.get("ref_cap", 0) >= 5:
+            prev_shots = previous_segment.get("shots") or []
+            prev_end_chars = set(
+                (prev_shots[-1].get("characters") or [])
+                if prev_shots
+                else (previous_segment.get("characters") or [])
+            )
+            if prev_end_chars and any(c not in prev_end_chars for c in chars):
+                return "r2v"
+        return "i2v"
+
+    if continuity_mode == "state_reference":
+        return "i2v"
+
     if spec.get("supports_r2v", False) and spec.get("ref_cap", 0) >= 5:
         if len(chars) >= 2 or len(shots) >= 2:
             return "r2v"

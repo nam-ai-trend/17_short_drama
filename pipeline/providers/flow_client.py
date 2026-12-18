@@ -12,11 +12,28 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Union
 
-from pipeline.common import read_json, write_json
+from pipeline.common import get_env_setting, read_json, write_json
 
 _PROFILE_LOCKS: Dict[str, threading.Lock] = {}
 _PROFILE_LOCKS_GUARD = threading.Lock()
 _LAST_CALL_TIME: Dict[str, float] = {}
+_EXHAUSTED_PROFILES: Dict[str, float] = {}
+_EXHAUSTED_TTL_SECONDS = 600.0
+_AUTH_PROFILES_CACHE: Dict[str, Any] = {"ts": 0.0, "profiles": []}
+_AUTH_PROFILES_TTL_SECONDS = 60.0
+
+CREDIT_EXHAUSTED_KEYWORDS = (
+    "insufficient credit",
+    "insufficient_credits",
+    "not enough credit",
+    "out of credit",
+    "no credits",
+    "0 credits",
+    "credit balance",
+    "credits exhausted",
+    "quota exceeded",
+    "크레딧",
+)
 
 
 def resolve_flow_binary(configured: Optional[str] = None) -> str:
@@ -104,11 +121,19 @@ def _apply_jitter(profile: Optional[str], jitter_seconds: float, log_fn: Optiona
             time.sleep(remaining)
 
 
+def is_credit_exhausted_error(stdout: str, returncode: int) -> bool:
+    """Return True when gflow-cli failed due to depleted credits or quota."""
+    if returncode == 0:
+        return False
+    low = (stdout or "").lower()
+    return any(k in low for k in CREDIT_EXHAUSTED_KEYWORDS)
+
+
 def classify_flow_error(stdout: str, returncode: int) -> str:
     """Translate raw gflow-cli errors into clear, actionable Korean messages for the web UI."""
     text = (stdout or "").strip()
     low = text.lower()
-    if any(k in low for k in ("insufficient credit", "not enough credit", "out of credit", "no credits", "credit balance", "크레딧")):
+    if is_credit_exhausted_error(text, returncode):
         return f"💳 Google Flow 크레딧이 부족합니다. Flow 계정의 크레딧을 충전하거나 다른 프로필로 전환해 주세요. ({text[-240:]})"
     if any(k in low for k in ("no sign-in", "not signed in", "session expired", "auth login", "unauthorized", "401")):
         return f"🔐 Google Flow 로그인 세션이 만료되었습니다. 터미널에서 `flow auth login` 실행 후 다시 시도해 주세요. ({text[-240:]})"
@@ -180,8 +205,11 @@ def run_flow_cmd(
 # Auth & Project Helpers
 # ---------------------------------------------------------------------------
 
-def list_auth_profiles(binary: Optional[str] = None) -> List[Dict[str, Any]]:
+def list_auth_profiles(binary: Optional[str] = None, *, use_cache: bool = False) -> List[Dict[str, Any]]:
     """Parse `flow auth list` table into structured profile records."""
+    now = time.monotonic()
+    if use_cache and _AUTH_PROFILES_CACHE["profiles"] and (now - _AUTH_PROFILES_CACHE["ts"]) < _AUTH_PROFILES_TTL_SECONDS:
+        return list(_AUTH_PROFILES_CACHE["profiles"])
     flow_bin = resolve_flow_binary(binary)
     try:
         res = subprocess.run(
@@ -206,26 +234,136 @@ def list_auth_profiles(binary: Optional[str] = None) -> List[Dict[str, Any]]:
                 "account": cells[2],
                 "session": cells[3],
             })
+    if profiles:
+        _AUTH_PROFILES_CACHE["ts"] = now
+        _AUTH_PROFILES_CACHE["profiles"] = list(profiles)
     return profiles
+
+
+def resolve_flow_profile_name(
+    spec: Optional[str],
+    profiles: Optional[Sequence[Dict[str, Any]]] = None,
+    *,
+    binary: Optional[str] = None,
+) -> Optional[str]:
+    """
+    Resolve a profile name OR Google account ID/email (e.g. 'gwnam33333' or 'alt_account')
+    to the exact `flow auth list` profile name.
+    """
+    raw = (spec or "").strip()
+    if not raw:
+        return None
+    avail = list(profiles) if profiles is not None else list_auth_profiles(binary=binary, use_cache=True)
+    if not avail:
+        return raw
+
+    raw_low = raw.lower()
+    # 1. Exact profile name match first
+    for p in avail:
+        if str(p.get("name", "")).strip().lower() == raw_low:
+            return str(p["name"]).strip()
+
+    # 2. Match against Google account column (handles truncated emails like 'gwnam33333@…')
+    raw_user = raw_low.split("@", 1)[0]
+    for p in avail:
+        acct = str(p.get("account", "")).strip().lower()
+        if not acct:
+            continue
+        acct_clean = acct.rstrip("….")
+        acct_user = acct_clean.split("@", 1)[0]
+        if acct_user == raw_user or (len(acct_clean) >= 3 and raw_low.startswith(acct_clean)):
+            return str(p["name"]).strip()
+
+    return raw
+
+
+def reset_exhausted_profiles() -> None:
+    """Clear in-memory credit-exhaustion cooldown state."""
+    _EXHAUSTED_PROFILES.clear()
+
+
+def _mark_profile_exhausted(profile: Optional[str]) -> None:
+    if profile:
+        _EXHAUSTED_PROFILES[profile] = time.monotonic()
+
+
+def _is_profile_exhausted(profile: Optional[str]) -> bool:
+    if not profile:
+        return False
+    ts = _EXHAUSTED_PROFILES.get(profile)
+    if ts is None:
+        return False
+    if (time.monotonic() - ts) >= _EXHAUSTED_TTL_SECONDS:
+        _EXHAUSTED_PROFILES.pop(profile, None)
+        return False
+    return True
+
+
+def get_flow_profile_chain(
+    configured_profile: Optional[str] = None,
+    *,
+    profiles: Optional[Sequence[Dict[str, Any]]] = None,
+    binary: Optional[str] = None,
+    skip_exhausted: bool = True,
+) -> List[Optional[str]]:
+    """
+    Build ordered Flow profile list:
+    [project configured_profile (if set)] -> .env FLOW_PROFILE_PRIMARY -> .env FLOW_PROFILE_FALLBACKS (comma-separated).
+    Falls back to [None] (CLI default profile) if none are configured.
+    """
+    avail = list(profiles) if profiles is not None else list_auth_profiles(binary=binary, use_cache=True)
+    raw_specs: List[str] = []
+    if configured_profile and str(configured_profile).strip():
+        raw_specs.append(str(configured_profile).strip())
+
+    env_primary = get_env_setting("FLOW_PROFILE_PRIMARY", "")
+    if env_primary:
+        raw_specs.append(env_primary)
+
+    env_fallbacks = get_env_setting("FLOW_PROFILE_FALLBACKS", "")
+    if env_fallbacks:
+        for item in env_fallbacks.split(","):
+            if item.strip():
+                raw_specs.append(item.strip())
+
+    resolved: List[Optional[str]] = []
+    for spec in raw_specs:
+        name = resolve_flow_profile_name(spec, profiles=avail, binary=binary)
+        if name and name not in resolved:
+            resolved.append(name)
+
+    if not resolved:
+        default_prof = next((p["name"] for p in avail if p.get("default")), None)
+        return [default_prof] if default_prof else [None]
+
+    if skip_exhausted and len(resolved) > 1:
+        active = [p for p in resolved if not _is_profile_exhausted(p)]
+        if active:
+            return active
+    return resolved
 
 
 def check_auth_status(profile: Optional[str] = None, binary: Optional[str] = None) -> Dict[str, Any]:
     """Quickly inspect whether a Flow profile session is present."""
-    profiles = list_auth_profiles(binary=binary)
+    profiles = list_auth_profiles(binary=binary, use_cache=False)
     if not profiles:
         return {"connected": False, "profile": profile or "", "profiles": [], "detail": "등록된 Flow 프로필을 찾지 못했습니다."}
+    target_spec = profile or get_env_setting("FLOW_PROFILE_PRIMARY", "")
+    target_name = resolve_flow_profile_name(target_spec, profiles=profiles, binary=binary) if target_spec else None
     selected = None
-    if profile:
-        selected = next((p for p in profiles if p["name"] == profile), None)
+    if target_name:
+        selected = next((p for p in profiles if p["name"] == target_name), None)
     if selected is None:
         selected = next((p for p in profiles if p["default"]), profiles[0])
     present = selected.get("session", "").lower() in ("present", "valid", "active", "ok")
+    fallback_chain = get_flow_profile_chain(configured_profile=profile, profiles=profiles, skip_exhausted=False)
     return {
         "connected": present,
         "profile": selected["name"],
         "account": selected.get("account", ""),
         "session": selected.get("session", ""),
         "profiles": profiles,
+        "fallback_chain": [p for p in fallback_chain if p],
     }
 
 
@@ -241,14 +379,31 @@ def ensure_flow_project(
     log_fn: Optional[Callable[[str], None]] = None,
     binary: Optional[str] = None,
 ) -> Optional[str]:
-    """Return persisted Flow project ID for this drama project, creating one if absent."""
+    """Return persisted Flow project ID for this drama project and profile, creating one if absent."""
     meta_path = flow_project_meta_path(project_dir)
+    profile_key = (profile or "").strip() or "__default__"
+    saved: Dict[str, Any] = {}
+    projects_by_profile: Dict[str, str] = {}
+
     if meta_path.is_file():
         try:
-            saved = read_json(meta_path)
-            pid = saved.get("flow_project_id")
-            if pid:
-                return str(pid)
+            loaded = read_json(meta_path)
+            if isinstance(loaded, dict):
+                saved = loaded
+                if isinstance(saved.get("projects_by_profile"), dict):
+                    projects_by_profile = {
+                        str(k): str(v) for k, v in saved["projects_by_profile"].items() if v
+                    }
+                # Check exact profile match in map first
+                if profile_key in projects_by_profile:
+                    return projects_by_profile[profile_key]
+                # Legacy format compatibility: only reuse when saved profile matches requested profile
+                legacy_pid = saved.get("flow_project_id")
+                legacy_prof = (saved.get("profile") or "").strip() or "__default__"
+                if legacy_pid and legacy_prof == profile_key:
+                    return str(legacy_pid)
+                if legacy_pid and legacy_prof not in projects_by_profile:
+                    projects_by_profile[legacy_prof] = str(legacy_pid)
         except Exception:
             pass
 
@@ -257,16 +412,19 @@ def ensure_flow_project(
     if profile:
         cmd.extend(["--profile", profile])
     if log_fn:
-        log_fn(f"📁 Flow 전용 프로젝트 생성 중: ShortDrama_{project_name}")
+        prof_label = f" (프로필: {profile})" if profile else ""
+        log_fn(f"📁 Flow 전용 프로젝트 생성 중: ShortDrama_{project_name}{prof_label}")
     res = run_flow_cmd(cmd, profile=profile, timeout=180, log_fn=log_fn)
     if res["returncode"] == 0:
         data = res["json"]
         pid = data.get("project_id") or data.get("id") or data.get("projectId")
         if pid:
+            projects_by_profile[profile_key] = str(pid)
             write_json(meta_path, {
                 "flow_project_id": str(pid),
                 "title": f"ShortDrama_{project_name}",
                 "profile": profile or "",
+                "projects_by_profile": projects_by_profile,
             })
             if log_fn:
                 log_fn(f"✅ Flow 프로젝트 연결 완료: {pid}")
@@ -274,6 +432,59 @@ def ensure_flow_project(
     if log_fn:
         log_fn(f"⚠️ Flow 프로젝트 ID 자동 생성 실패 — 임시 프로젝트 모드로 진행합니다.")
     return None
+
+
+def run_flow_with_fallback(
+    cmd_builder: Callable[[Optional[str], Optional[str]], Sequence[str]],
+    project_dir: Union[str, Path],
+    project_name: str,
+    *,
+    configured_profile: Optional[str] = None,
+    jitter_seconds: float = 0.0,
+    timeout: int = 900,
+    log_fn: Optional[Callable[[str], None]] = None,
+    binary: Optional[str] = None,
+    use_project: bool = True,
+    runner: Optional[Callable[..., Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Execute a Flow CLI command across the configured profile chain
+    (e.g., .env FLOW_PROFILE_PRIMARY -> FLOW_PROFILE_FALLBACKS).
+    Automatically switches to the next profile and its own Flow project ID on credit exhaustion.
+    """
+    exec_fn = runner or run_flow_cmd
+    chain = get_flow_profile_chain(configured_profile=configured_profile, binary=binary)
+    last_res: Dict[str, Any] = {"returncode": 1, "stdout": "사용 가능한 Flow 프로필이 없습니다.", "json": {}, "cmd": []}
+
+    for idx, prof in enumerate(chain):
+        pid = (
+            ensure_flow_project(project_dir, project_name, profile=prof, log_fn=log_fn, binary=binary)
+            if use_project
+            else None
+        )
+        cmd = cmd_builder(prof, pid)
+        res = exec_fn(cmd, profile=prof, jitter_seconds=jitter_seconds, timeout=timeout, log_fn=log_fn)
+        res["profile"] = prof or ""
+        res["project_id"] = pid or ""
+        last_res = res
+
+        if res["returncode"] == 0:
+            return res
+
+        has_next = idx + 1 < len(chain)
+        if has_next and is_credit_exhausted_error(res.get("stdout", ""), res.get("returncode", 1)):
+            _mark_profile_exhausted(prof)
+            next_prof = chain[idx + 1]
+            if log_fn:
+                log_fn(
+                    f"💳 Flow 프로필 '{prof or 'default'}' 크레딧 소진 감지 → "
+                    f"폴백 프로필 '{next_prof or 'default'}'로 자동 전환하여 재시도합니다..."
+                )
+            continue
+
+        return res
+
+    return last_res
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +495,7 @@ def build_t2i_cmd(
     prompt: str,
     output_path: Union[str, Path],
     *,
-    model: str = "nano-2.1",
+    model: str = "nano-3",
     aspect: str = "16:9",
     project_id: Optional[str] = None,
     profile: Optional[str] = None,
@@ -311,7 +522,7 @@ def build_i2i_cmd(
     refs: Sequence[Union[str, Path]],
     output_path: Union[str, Path],
     *,
-    model: str = "nano-2.1",
+    model: str = "nano-3",
     aspect: str = "9:16",
     project_id: Optional[str] = None,
     profile: Optional[str] = None,

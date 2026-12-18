@@ -25,7 +25,7 @@ def generate_breakdown_prompt(
         "names": char_names if char_names else "None listed",
         "bible": json.dumps(bible_data, indent=2, ensure_ascii=False),
         "script": script_text,
-        "brief": brief if brief else "Short drama format. Consider 5–8 seconds as a starting range; use up to 15 seconds when natural speech, camera movement or reaction needs it. Do not pad or rush.",
+        "brief": brief if brief else "Short drama format. Target 6–10 seconds per segment (max 2 dialogue turns, max 3 visual cuts, and at least 1.5s visual breathing room after the final word). Split multi-turn or 3+ character scenes into 2–3 segments instead of cramming into one 12–15s clip. Do not pad or rush.",
         "previous": previous if previous else "None (first episode)",
         "feedback": feedback if feedback else "None",
         "schema": "Reference: schemas/breakdown.schema.json"

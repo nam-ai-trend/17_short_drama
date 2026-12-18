@@ -29,7 +29,7 @@ def load_continuity_plan(project_dir, episode_id):
     if not breakdown_path.exists() or not plan_path.exists():
         return None
     plan = read_json(plan_path)
-    return plan if plan.get('policy_version') == 9 and plan.get('breakdown_hash') == _digest(read_json(breakdown_path)) else None
+    return plan if plan.get('policy_version') == 10 and plan.get('breakdown_hash') == _digest(read_json(breakdown_path)) else None
 
 def _visible(shot):
     return list(dict.fromkeys(shot.get('characters') or []))
@@ -87,12 +87,16 @@ def _validate_pair(pair, result):
         old, new = before['shot'], after['shot']
         if not all(old.get(k) and new.get(k) for k in ('size','angle')):
             return '샷 크기 또는 각도 정보가 없어 동일 구도인지 확인할 수 없습니다.'
-        prev_chars = set(before['visible']) | set(before.get('segment_characters') or [])
-        curr_chars = set(after['visible'])
-        # Allow previous_frame when continuing within the already-present cast in the same room (prevents awkward jump-cuts).
-        # Only require state_reference when a brand-new character enters or a dramatic 2-step angle/size cut is explicitly requested.
-        if not curr_chars or not curr_chars.issubset(prev_chars):
-            return '이전 장면에 없던 새 인물이 등장하여 마지막 프레임을 그대로 사용할 수 없습니다.'
+        prev_visible = set(before['visible'])
+        curr_visible = set(after['visible'])
+        # Strictly require all characters visible in the next opening shot to ALREADY be visible
+        # in the previous closing shot; otherwise video AI performs body/slot-swapping (e.g. swapping two women).
+        if not curr_visible or not curr_visible.issubset(prev_visible):
+            return '이전 마지막 샷 화면에 없던 인물이 새 첫 샷의 주 피사체로 등장해 마지막 프레임을 그대로 연결하면 인물 자리 바꿔치기가 발생합니다. state_reference를 선택하세요.'
+        old_size, new_size = str(old.get('size', '')).strip().lower(), str(new.get('size', '')).strip().lower()
+        old_angle, new_angle = str(old.get('angle', '')).strip().lower(), str(new.get('angle', '')).strip().lower()
+        if old_size != new_size or old_angle != new_angle:
+            return f'샷 크기/각도가 달라({old_size}/{old_angle} → {new_size}/{new_angle}) 마지막 프레임을 그대로 연결할 수 없습니다. state_reference를 선택하세요.'
     return None
 
 def _prompt(pair, correction=''):
@@ -100,8 +104,8 @@ def _prompt(pair, correction=''):
             'previous_id, current_id와 previous_visible/current_visible은 입력에서 정확히 복사한다. '
             'temporal_relation은 continuous_time(대화·사건이 시간 경과 없이 바로 이어짐), time_jump(시간 경과·회상·날짜 변경), unknown(불확실) 중 하나다. '
             '카메라 구도, 화면 인물 또는 대사 화자가 바뀌는 것은 시간 전환이 아니다. '
-            '어정쩡한 점프컷을 절대 만들지 마라: 같은 장소·같은 시각에서 이전 장면에 이미 함께 있던 인물(visible 또는 segment_characters)이 비슷한 샷 사이즈로 동작을 이어갈 때는 무조건 previous_frame(이전 끝 프레임 직접 연결)을 선택한다. '
-            '같은 장소·같은 시각이지만 ① 이전 장면에 없던 새 인물이 합류하거나 ② 미디엄/와이드 ↔ 단독 클로즈업/로우앵글/리버스 샷처럼 2단계 이상 과감하게 구도가 바뀔 때만 state_reference(이전 끝 프레임 참고 새 구도)를 선택한다. '
+            'previous_frame(이전 끝 프레임 직접 연결)은 같은 장소·같은 시각에서 현재 첫 샷의 화면 인물(current_visible)이 모두 직전 마지막 샷 화면(previous_visible)에 이미 정면/온전히 존재하고 비슷한 샷 사이즈·카메라 축을 유지할 때만 선택한다. '
+            '같은 장소·같은 시각이라도 ① 직전 마지막 샷 화면(previous_visible)에 없던 인물(같은 방에 있었더라도 화면 밖/뒷모습이던 인물 포함)이 새 첫 샷에 정면 등장하거나(예: [A,B]→[B,C] 전환 시 previous_frame을 쓰면 인물 자리 바꿔치기 슬롭 발생!) ② 리버스 샷·측면 전환·2단계 이상 샷 사이즈 점프(미디엄 ↔ 단독 클로즈업/로우앵글)로 구도가 바뀔 때는 반드시 state_reference(이전 끝 프레임 참고 새 구도)를 선택한다. '
             '장소 또는 시각이 바뀌는 씬 전환일 때만 keyframe, 판단이 불확실하면 needs_review를 선택한다. '
             '비슷한 DAY 표기만으로 같은 시각이라 단정하지 말고 앞뒤 동작을 확인한다. '
             '같은 장소·동일 시각인데 화면 인물만 바뀌었다는 이유로 keyframe을 선택하지 않는다. '
@@ -145,7 +149,7 @@ def ensure_continuity_plan(project_dir, episode_id, classify=None, log_fn=None):
             mode_label = {'previous_frame':'마지막 프레임 연결', 'state_reference':'이전 영상 참고 새 구도', 'keyframe':'독립 키프레임', 'needs_review':'수동 확인 필요'}[mode]
             reason = f'{pair["previous_id"]} 끝 화면({prev_visible}) → {pair["current_id"]} 시작 화면({next_visible}): {mode_label}.'
         decisions[current['id']] = {'mode':mode, 'reason':reason, 'previous_segment_id':previous['id']}
-    plan = {'policy_version':9, 'breakdown_hash':_digest(breakdown), 'decisions':decisions}
+    plan = {'policy_version':10, 'breakdown_hash':_digest(breakdown), 'decisions':decisions}
     write_json(ep / 'continuity_plan.json', plan)
     return plan
 

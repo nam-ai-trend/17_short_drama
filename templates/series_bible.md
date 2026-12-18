@@ -31,7 +31,10 @@
    - `props[]`는 반전과 리얼리즘 앵커 역할을 하는 핵심 증거 소품(`id`, `name`, `description`, `symbolic_meaning`, `appears_in`)을 반드시 등록하세요.
 2. **Plot Thread Matrix (`plot_threads`, 떡밥 원장 — 최소 3개 이상):**
    - 모든 핵심 떡밥/비밀/부채마다 고유 ID(`T01`, `T02`, ...), `planted_ep`, `escalated_eps[]`, `payoff_ep`, `debt_note`("N화의 선택 → M화에서 누가 대가를 치르는가")를 명시하세요.
-   - **불변 규칙:** `planted_ep` < `payoff_ep` <= `{{last_episode_id}}`. 시즌 내에 회수되지 않는 미완성 떡밥 금지!
+   - **불변 순서 규칙 (엄격 부등호 — 위반 시 즉시 감사 오류):**
+     - `EP001` <= `planted_ep` < `payoff_ep` <= `{{last_episode_id}}` (시즌 내에 회수되지 않는 미완성 떡밥 금지!)
+     - `escalated_eps[]`의 **모든 원소는 반드시 `planted_ep`보다 크고 `payoff_ep`보다 작은 회차(`planted_ep < esc < payoff_ep`)**여야 합니다.
+     - **절대 금지:** `escalated_eps[]`에 `planted_ep` 자신이나 `payoff_ep` 자신을 중복 기재하지 마세요! (예: 투하 `EP002` · 회수 `EP004`면 격화는 `["EP003"]`만 가능; 투하 `EP003` · 회수 `EP004`처럼 바로 다음 화에 회수되면 `escalated_eps`는 반드시 빈 배열 `[]`로 두세요.)
 3. **Episode Outlines (`episode_outlines`, 정확히 {{episode_count}}개):**
    - 매 화마다 15개 핵심 필드를 빠짐없이 채우세요:
      - `opening_hook`: `EP002` 이상은 반드시 **직전 화 `cliffhanger`를 0~3초 만에 감정/시공간 리셋 없이 바로 받아치는 첫 행동·대사**!

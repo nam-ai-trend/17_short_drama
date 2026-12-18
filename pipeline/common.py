@@ -8,6 +8,29 @@ import jsonschema
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+
+def get_env_setting(name: str, default: str = "") -> str:
+    """Read one setting from OS environment or project .env at request time (no restart needed)."""
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    env_path = BASE_DIR / ".env"
+    if env_path.is_file():
+        try:
+            for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                key, sep, val = line.removeprefix("export ").partition("=")
+                if sep and key.strip() == name:
+                    cleaned = val.split(" #", 1)[0].strip().strip("\"'")
+                    if cleaned:
+                        return cleaned
+        except Exception:
+            pass
+    return default
+
+
 def load_config(config_path: Union[str, Path] = "config.yaml") -> Dict[str, Any]:
     path = BASE_DIR / config_path if not Path(config_path).is_absolute() else Path(config_path)
     if not path.exists():

@@ -482,13 +482,24 @@ def _normalize_series_bible_data(
         entry["title"] = str(entry.get("title") or f"떡밥 {tid}").strip()
         entry["description"] = str(entry.get("description") or entry.get("debt_note") or entry["title"]).strip()
         pe = str(entry.get("planted_ep") or "EP001").strip().upper()
-        entry["planted_ep"] = pe if re.fullmatch(r"EP\d{3}", pe) else "EP001"
+        p_idx = episode_index_of(pe) if re.fullmatch(r"EP\d{3}", pe) else 1
+        p_idx = max(1, min(ep_count - 1, p_idx)) if ep_count >= 2 else 1
+        entry["planted_ep"] = episode_id_for(p_idx)
+
         pay = str(entry.get("payoff_ep") or episode_id_for(ep_count)).strip().upper()
-        entry["payoff_ep"] = pay if re.fullmatch(r"EP\d{3}", pay) else episode_id_for(ep_count)
-        entry["escalated_eps"] = [
-            str(e).strip().upper() for e in (entry.get("escalated_eps") or [])
+        pay_idx = episode_index_of(pay) if re.fullmatch(r"EP\d{3}", pay) else ep_count
+        pay_idx = max(p_idx + 1, min(ep_count, pay_idx)) if ep_count >= 2 else 1
+        entry["payoff_ep"] = episode_id_for(pay_idx)
+
+        raw_esc = [
+            episode_index_of(str(e).strip().upper())
+            for e in (entry.get("escalated_eps") or [])
             if re.fullmatch(r"EP\d{3}", str(e).strip().upper())
         ]
+        valid_esc = sorted({idx for idx in raw_esc if p_idx < idx < pay_idx})
+        if raw_esc and not valid_esc and (pay_idx - p_idx) >= 2:
+            valid_esc = [(p_idx + pay_idx) // 2]
+        entry["escalated_eps"] = [episode_id_for(idx) for idx in valid_esc]
         norm_threads.append(entry)
     sb["plot_threads"] = norm_threads
 
@@ -623,9 +634,9 @@ def _strip_fountain_fences(text: str) -> str:
 
 
 def _dialogue_char_budget(target_duration: int) -> tuple[int, int]:
-    # Korean fast short-drama speaking pace (~4.0 - 5.5 chars/sec minus brief visual beats)
-    low = max(120, int(target_duration * 2.8))
-    high = max(low + 60, int(target_duration * 5.2))
+    # Korean fast short-drama speaking pace (~3.5 - 5.2 chars/sec, preventing sparse dead-air scripts)
+    low = max(90, int(target_duration * 3.5))
+    high = max(low + 50, int(target_duration * 5.2))
     return low, high
 
 
@@ -662,7 +673,7 @@ def draft_episode(
     feedback: str = "",
     auto_review: bool = True,
     auto_rewrite_below: float = DEFAULT_MIN_SCORE,
-    max_rewrites: int = 1,
+    max_rewrites: int = 2,
     llm_fn: Optional[Callable[[str], str]] = None,
     log_fn: Optional[Callable[[str], None]] = None,
 ) -> Dict[str, Any]:
@@ -814,7 +825,7 @@ def draft_episodes_batch(
     end_ep: Optional[str] = None,
     auto_review: bool = True,
     auto_rewrite_below: float = DEFAULT_MIN_SCORE,
-    max_rewrites: int = 1,
+    max_rewrites: int = 2,
     on_checkpoint: Optional[Callable[[str, Dict[str, Any]], None]] = None,
     llm_fn: Optional[Callable[[str], str]] = None,
     log_fn: Optional[Callable[[str], None]] = None,

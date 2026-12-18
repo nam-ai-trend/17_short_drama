@@ -538,6 +538,475 @@
       background: #fce8e6;
       color: #a50e0e;
     }
+
+    /* ── ACP (Agent Client Protocol) Docked Right Panel (Google Minimal) ── */
+    .studio-shell {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .studio-shell > .content-area {
+      flex: 1;
+      min-width: 0;
+    }
+    .acp-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .acp-toggle-btn:hover { background: var(--surface-variant); }
+    .acp-toggle-btn.open {
+      background: var(--google-blue-light);
+      border-color: var(--google-blue);
+      color: var(--google-blue);
+    }
+    .acp-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--text-muted);
+      flex-shrink: 0;
+    }
+    .acp-dot.ready { background: var(--google-green); }
+    .acp-dot.connecting, .acp-dot.prompting {
+      background: var(--google-blue);
+      animation: acpPulse 1.2s infinite ease-in-out;
+    }
+    .acp-dot.auth_required { background: var(--google-amber); }
+    .acp-dot.error { background: var(--google-red); }
+    @keyframes acpPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.85); }
+    }
+
+    .acp-panel {
+      width: 410px;
+      min-width: 360px;
+      max-width: 48vw;
+      background: var(--surface);
+      border-left: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      flex-shrink: 0;
+    }
+    .acp-panel.collapsed { display: none; }
+    .acp-header {
+      padding: 12px 14px 10px;
+      border-bottom: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: var(--surface);
+    }
+    .acp-header-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .acp-title-group {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .acp-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+    .acp-status-tag {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 10px;
+      background: var(--surface-variant);
+      color: var(--text-secondary);
+    }
+    .acp-status-tag.ready { background: var(--google-green-light); color: var(--google-green); }
+    .acp-status-tag.connecting, .acp-status-tag.prompting { background: var(--google-blue-light); color: var(--google-blue); }
+    .acp-status-tag.auth_required { background: var(--google-amber-light); color: var(--google-amber); }
+    .acp-status-tag.error { background: var(--google-red-light); color: var(--google-red); }
+    .acp-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .acp-btn-sm {
+      padding: 4px 8px;
+      font-size: 11px;
+      font-weight: 600;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-secondary);
+      cursor: pointer;
+    }
+    .acp-btn-sm:hover:not(:disabled) { background: var(--surface-variant); color: var(--text-main); }
+    .acp-btn-sm:disabled { opacity: 0.45; cursor: not-allowed; }
+    .acp-btn-login {
+      background: var(--google-blue);
+      border-color: var(--google-blue);
+      color: #fff;
+    }
+    .acp-btn-login:hover:not(:disabled) { background: var(--google-blue-hover); color: #fff; }
+
+    .acp-provider-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+    }
+    .acp-provider-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 5px 6px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text-secondary);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .acp-provider-pill:hover:not(:disabled) { border-color: var(--google-blue); color: var(--text-main); }
+    .acp-provider-pill.active {
+      background: var(--google-blue-light);
+      border-color: var(--google-blue);
+      color: var(--google-blue);
+    }
+    .acp-provider-pill.uninstalled { opacity: 0.6; }
+    .acp-provider-check {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #bdc1c6;
+      flex-shrink: 0;
+    }
+    .acp-provider-check.ok { background: var(--google-green); }
+
+    .acp-model-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+    .acp-model-row select {
+      flex: 1;
+      padding: 4px 8px;
+      font-size: 12px;
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      color: var(--text-main);
+    }
+    .acp-meta-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+    }
+    .acp-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 10px;
+      background: var(--surface-variant);
+      color: var(--text-secondary);
+      font-weight: 600;
+      max-width: 185px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .acp-chip.oauth {
+      background: var(--google-green-light);
+      color: var(--google-green);
+    }
+    .acp-toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      color: var(--text-secondary);
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .acp-error-box {
+      margin: 8px 12px 0;
+      padding: 8px 10px;
+      border-radius: var(--radius-md);
+      background: var(--google-red-light);
+      border: 1px solid #f28b82;
+      color: #a50e0e;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .acp-install-hint {
+      margin-top: 4px;
+      font-family: monospace;
+      font-size: 11px;
+      color: #5f6368;
+    }
+
+    .acp-messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      background: var(--bg);
+    }
+    .acp-welcome {
+      margin: auto 0;
+      padding: 16px 12px;
+      background: var(--surface);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .acp-welcome-eyebrow {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      color: var(--google-blue);
+    }
+    .acp-welcome-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-main);
+    }
+    .acp-welcome-sub {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+    .acp-quick-prompts {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-top: 4px;
+    }
+    .acp-quick-btn {
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text-main);
+      font-size: 12px;
+      cursor: pointer;
+      line-height: 1.4;
+    }
+    .acp-quick-btn:hover:not(:disabled) {
+      border-color: var(--google-blue);
+      background: var(--google-blue-light);
+      color: var(--google-blue);
+    }
+
+    .acp-msg {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .acp-msg-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-muted);
+      padding: 0 2px;
+    }
+    .acp-bubble {
+      padding: 9px 11px;
+      border-radius: var(--radius-md);
+      font-size: 12.5px;
+      line-height: 1.55;
+      word-break: break-word;
+    }
+    .acp-bubble.user {
+      background: var(--google-blue);
+      color: #fff;
+      align-self: flex-end;
+      max-width: 92%;
+      white-space: pre-wrap;
+    }
+    .acp-bubble.assistant {
+      background: var(--surface);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-main);
+    }
+    .acp-bubble.assistant p { margin: 0 0 6px; }
+    .acp-bubble.assistant p:last-child { margin-bottom: 0; }
+    .acp-bubble.assistant pre {
+      background: #f1f3f4;
+      padding: 8px;
+      border-radius: 6px;
+      overflow-x: auto;
+      font-size: 11.5px;
+      margin: 6px 0;
+    }
+    .acp-bubble.assistant code {
+      background: #f1f3f4;
+      padding: 1px 4px;
+      border-radius: 3px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+    }
+    .acp-bubble.assistant pre code { background: transparent; padding: 0; }
+    .acp-bubble.assistant ul, .acp-bubble.assistant ol {
+      padding-left: 18px;
+      margin: 4px 0 6px;
+    }
+    .acp-thought {
+      background: #f1f3f4;
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 5px 8px;
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+    .acp-thought summary { cursor: pointer; font-weight: 600; }
+    .acp-thought-body {
+      margin-top: 5px;
+      white-space: pre-wrap;
+      max-height: 180px;
+      overflow-y: auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
+    .acp-tools {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .acp-tool-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 11px;
+      color: var(--text-secondary);
+      max-width: 100%;
+    }
+    .acp-tool-chip.completed { border-color: #a8dab5; background: var(--google-green-light); color: var(--google-green); }
+    .acp-tool-chip.failed { border-color: #f28b82; background: var(--google-red-light); color: var(--google-red); }
+    .acp-tool-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    .acp-perm-card {
+      background: var(--google-amber-light);
+      border: 1px solid #f9ab00;
+      border-radius: var(--radius-md);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .acp-perm-title { font-size: 12px; font-weight: 700; color: #8c4a00; }
+    .acp-perm-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+    .acp-perm-btn {
+      padding: 4px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .acp-perm-btn.allow { background: var(--google-blue); border-color: var(--google-blue); color: #fff; }
+    .acp-perm-btn.reject { background: var(--surface); color: var(--google-red); border-color: #f28b82; }
+
+    .acp-composer {
+      padding: 10px 12px;
+      border-top: 1px solid var(--border);
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .acp-composer-opt {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--text-secondary);
+    }
+    .acp-composer-box {
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      padding: 8px;
+      background: var(--surface);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .acp-composer-box:focus-within {
+      border-color: var(--google-blue);
+      box-shadow: 0 0 0 2px var(--google-blue-light);
+    }
+    .acp-composer-input {
+      width: 100%;
+      border: none;
+      outline: none;
+      resize: none;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--text-main);
+      background: transparent;
+    }
+    .acp-composer-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .acp-composer-hint { font-size: 11px; color: var(--text-muted); }
+    .acp-send-btn {
+      padding: 5px 12px;
+      border-radius: var(--radius-sm);
+      border: none;
+      background: var(--google-blue);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .acp-send-btn:hover:not(:disabled) { background: var(--google-blue-hover); }
+    .acp-send-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .acp-cancel-btn {
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      border: none;
+      background: var(--google-red);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
@@ -560,6 +1029,10 @@
       <button class="btn btn-secondary" onclick="openNewProjectModal('oneshot')">+ 새 단편</button>
       <button class="btn btn-primary" onclick="openNewProjectModal('series')">+ 새 시리즈</button>
       <button class="btn btn-tonal" onclick="refreshProjectData()">🔄 Refresh</button>
+      <button id="btnToggleAcp" type="button" class="acp-toggle-btn" onclick="toggleAcpPanel()" title="ACP 에이전트 패널 열기/닫기">
+        <span id="acpHeaderDot" class="acp-dot"></span>
+        <span>ACP Agent</span>
+      </button>
     </div>
   </header>
 
@@ -674,7 +1147,8 @@
     </div>
   </div>
 
-  <!-- Main Workspaces Container -->
+  <!-- Main Workspaces Container + Docked ACP Agent Panel -->
+  <div class="studio-shell">
   <div class="content-area">
 
     <!-- TAB 0: 시리즈 기획실 (Series Room — Visible only for Series projects) -->
@@ -792,6 +1266,7 @@
             </div>
             <select id="targetDurationSelect" class="select-input" style="width: 100%;" onchange="updateDurationBadge(this.value)">
               <option value="30">⚡ 30초 초압축</option>
+              <option value="45">⏱️ 45초 스피드 쇼츠</option>
               <option value="60" selected>🎬 60초 표준 쇼츠</option>
               <option value="90">📖 90초 감정 완결형</option>
               <option value="120">🎞️ 120초 미니 시네마</option>
@@ -829,9 +1304,13 @@
 
         <!-- Right: Screenplay Text Editor (Direct editing & Feedback) -->
         <div class="card" style="display: flex; flex-direction: column; height: 100%;">
-          <div class="card-title">
+          <div class="card-title" style="flex-wrap: wrap; gap: 8px;">
             <span id="screenplayEditorTitle">대본 편집기 (Screenplay .fountain / .txt)</span>
-            <div style="display: flex; gap: 8px; align-items: center;">
+            <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+              <button id="btnStep1DraftEpisode" class="btn btn-primary btn-step" style="display: none;" onclick="draftCurrentSeriesEpisode()">
+                <span class="step-num-badge">1</span>
+                <span>Step 1: 이 화 AI 집필 & 검수</span>
+              </button>
               <button class="btn btn-secondary btn-step" onclick="saveScreenplay()">💾 대본 저장</button>
               <button id="btnGenerateBibleFromScript" class="btn btn-primary btn-step" onclick="generateBibleFromScript()">
                 <span id="spinnerStep2Tab1" style="display: none; animation: spin 1s linear infinite;">⏳</span>
@@ -845,7 +1324,6 @@
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
               <strong id="seriesEpCtxTitle" style="color: #1967d2;">EP001</strong>
               <div id="seriesEpScoreChips" style="display: flex; gap: 6px; flex-wrap: wrap;"></div>
-              <button class="btn btn-primary" style="font-size: 11px; padding: 4px 10px;" onclick="draftCurrentSeriesEpisode()">✍️ 이 화 AI 집필 & 검수</button>
             </div>
             <div id="seriesEpCtxMeta" style="color: var(--text-secondary); line-height: 1.45;"></div>
           </div>
@@ -1049,6 +1527,72 @@
 
   </div>
 
+  <!-- Right Docked ACP Agent Panel -->
+  <aside id="acpPanel" class="acp-panel collapsed" aria-label="ACP Agent Panel">
+    <div class="acp-header">
+      <div class="acp-header-top">
+        <div class="acp-title-group">
+          <span id="acpPanelDot" class="acp-dot"></span>
+          <span class="acp-title">ACP Agent</span>
+          <span id="acpStatusTag" class="acp-status-tag">연결 안 됨</span>
+        </div>
+        <div class="acp-header-actions">
+          <button id="acpLoginBtn" type="button" class="acp-btn-sm acp-btn-login" style="display:none;" onclick="acpLogin(false)" title="브라우저 OAuth 로그인 창을 열어 구독 계정으로 로그인해 (API 키 미사용)">로그인하기</button>
+          <button id="acpSwitchAccountBtn" type="button" class="acp-btn-sm" style="display:none;" onclick="acpLogin(true)" title="현재 계정을 로그아웃하고 브라우저에서 다른 아이디로 다시 로그인해">계정 전환</button>
+          <button id="acpResetBtn" type="button" class="acp-btn-sm" onclick="acpReset()" title="새 대화 시작">새 대화</button>
+          <button type="button" class="acp-btn-sm" onclick="toggleAcpPanel(false)" title="패널 닫기">✕</button>
+        </div>
+      </div>
+
+      <div id="acpProviderTabs" class="acp-provider-tabs"></div>
+
+      <label class="acp-model-row">
+        <span>모델</span>
+        <select id="acpModelSelect" aria-label="에이전트 모델 선택" onchange="acpSelectModel(this.value)" disabled>
+          <option value="">연결 후 모델 표시</option>
+        </select>
+      </label>
+
+      <div class="acp-meta-bar">
+        <div style="display:flex; align-items:center; gap:5px; min-width:0;">
+          <span id="acpTargetChip" class="acp-chip" title="프로젝트별 chat_session.json 자동 저장">💬 프로젝트</span>
+          <span class="acp-chip oauth" title="API 키 환경변수를 차단해 구독 OAuth 로그인만 사용해">OAuth 전용</span>
+        </div>
+        <label class="acp-toggle-label" title="켜두면 프로젝트 폴더 내 파일 읽기/쓰기 및 툴 실행을 자동 승인해">
+          <input id="acpAutoApproveCheck" type="checkbox" checked onchange="acpToggleAutoApprove(this.checked)" />
+          <span>자동 허용</span>
+        </label>
+      </div>
+    </div>
+
+    <div id="acpErrorBox" class="acp-error-box" style="display:none;"></div>
+
+    <div id="acpMessages" class="acp-messages"></div>
+
+    <div class="acp-composer">
+      <div class="acp-composer-opt">
+        <label class="acp-toggle-label">
+          <input id="acpAttachContextCheck" type="checkbox" checked />
+          <span id="acpContextLabel">현재 프로젝트 컨텍스트 포함</span>
+        </label>
+      </div>
+      <div class="acp-composer-box">
+        <textarea
+          id="acpPromptInput"
+          class="acp-composer-input"
+          rows="3"
+          placeholder="에이전트에게 지시해봐 (Enter 전송, Shift+Enter 줄바꿈)"
+        ></textarea>
+        <div class="acp-composer-footer">
+          <span id="acpComposerHint" class="acp-composer-hint">메시지를 보내면 자동 연결돼</span>
+          <button id="acpCancelBtn" type="button" class="acp-cancel-btn" style="display:none;" onclick="acpCancel()">■ 응답 중단</button>
+          <button id="acpSendBtn" type="button" class="acp-send-btn" onclick="acpSendPrompt()">전송 ↗</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+  </div>
+
   <!-- Bottom Log / Job Drawer -->
   <div class="status-bar">
     <div class="status-indicator">
@@ -1106,7 +1650,9 @@
             <div>
               <label style="font-size: 11px; font-weight: 600; display: block; margin-bottom: 4px;">편당 목표 길이:</label>
               <select id="newSeriesDuration" class="select-input" style="width: 100%;">
-                <option value="60">60초 (초압축)</option>
+                <option value="30">30초 (초고속 쇼츠)</option>
+                <option value="45">45초 (스피드 쇼츠)</option>
+                <option value="60">60초 (압축형)</option>
                 <option value="75" selected>75초 (권장)</option>
                 <option value="90">90초 (감정 심화)</option>
               </select>
@@ -1195,12 +1741,13 @@
       await loadModels();
       await loadProjects();
       startStatusPolling();
+      initAcpPanel();
     });
 
     let activeProvider = "higgsfield";
     const lastProviderModels = {
       higgsfield: { video: "seedance_2_0_mini", image: "nano_banana_2_1" },
-      flow: { video: "flow:omni-1.2-flash", image: "flow:nano-2.1" }
+      flow: { video: "flow:omni-1.2-flash", image: "flow:nano-3" }
     };
 
     function isFlowModelId(id) {
@@ -1444,7 +1991,7 @@
         lastProviderModels.higgsfield.video = availableModels.default_video || "seedance_2_0_mini";
         lastProviderModels.higgsfield.image = availableModels.default_image || "nano_banana_2_1";
         lastProviderModels.flow.video = availableModels.default_flow_video || "flow:omni-1.2-flash";
-        lastProviderModels.flow.image = availableModels.default_flow_image || "flow:nano-2.1";
+        lastProviderModels.flow.image = availableModels.default_flow_image || "flow:nano-3";
 
         vSelect.value = lastProviderModels.higgsfield.video;
         iSelect.value = lastProviderModels.higgsfield.image;
@@ -1466,8 +2013,13 @@
       currentEpisode = localStorage.getItem(`short_drama_ep_${projectName}`) || "EP001";
       selectedSynopsisIndex = null;
       selectedSeriesProposalIndex = 0;
+      ["seriesRefUrlInput", "seriesSeedInput", "seriesProposalFeedback"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.value = "";
+      });
       localStorage.setItem("short_drama_active_project", projectName);
       await refreshProjectData();
+      if (typeof syncAcpTarget === "function") syncAcpTarget();
       if (isSeriesMode() && typeof switchTab === "function") {
         const savedTab = localStorage.getItem("short_drama_active_tab");
         const needsSeriesRoom = !projectData.screenplay?.trim() || !projectData.series_data?.series_bible;
@@ -1508,6 +2060,7 @@
       currentEpisode = episodeId;
       localStorage.setItem(`short_drama_ep_${currentProject}`, episodeId);
       await refreshProjectData();
+      if (typeof syncAcpTarget === "function") syncAcpTarget();
     }
 
     async function loadProjects() {
@@ -2969,11 +3522,13 @@
       const tabBtnRoom = document.getElementById("tabBtnSeriesRoom");
       const banner = document.getElementById("seriesModeBanner");
       const ctxBar = document.getElementById("seriesEpisodeContextBar");
+      const btnStep1Draft = document.getElementById("btnStep1DraftEpisode");
       const epTitleSpan = document.getElementById("screenplayEditorTitle");
 
       if (tabBtnRoom) tabBtnRoom.style.display = seriesOn ? "inline-flex" : "none";
       if (banner) banner.style.display = seriesOn ? "flex" : "none";
       if (ctxBar) ctxBar.style.display = seriesOn ? "block" : "none";
+      if (btnStep1Draft) btnStep1Draft.style.display = seriesOn ? "inline-flex" : "none";
       if (epTitleSpan) {
         epTitleSpan.innerText = seriesOn
           ? `에피소드 대본 편집기 (${currentEpisode} · Fountain)`
@@ -3074,6 +3629,9 @@
       const sp = sd.series_proposals;
       const proposals = sp?.proposals || [];
       if (!proposals.length) {
+        box.innerHTML = `<div style="font-size: 12px; color: var(--text-muted); padding: 18px; text-align: center; border: 1px dashed var(--border); border-radius: 6px;">
+          좌측에 레퍼런스나 대략적인 구상을 입력하고 [체계적 3안 시리즈 기획서 생성]을 누르면 전체 스토리·재미/후킹 포인트·화별 구성표가 담긴 3안이 표시됩니다.
+        </div>`;
         if (actions) actions.style.display = "none";
         if (auditBadge) auditBadge.innerText = "";
         return;
@@ -3157,6 +3715,7 @@
       if (taBadge && ta) {
         taBadge.style.color = ta.passed ? "#137333" : "#b3261e";
         taBadge.innerText = ta.passed ? `✅ 떡밥 ${ta.thread_count}개 정합성 통과` : `⚠️ 떡밥 오류 ${ta.blocker_count + ta.major_count}건`;
+        taBadge.title = (ta.issues || []).map(x => `[${x.code}] ${x.message}`).join("\n");
       }
 
       const ledger = sd.continuity_ledger || {};
@@ -3340,7 +3899,7 @@
       const res = await fetch("/api/series/draft_episode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project: currentProject, episode: currentEpisode, feedback, auto_review: true, max_rewrites: 1 }),
+        body: JSON.stringify({ project: currentProject, episode: currentEpisode, feedback, auto_review: true, max_rewrites: 2 }),
       });
       const data = await res.json();
       if (data.success) showToast(`✍️ ${currentEpisode} 대본 집필 & 4항목 자동 검수 시작!`, "info");
@@ -3353,7 +3912,7 @@
       const res = await fetch("/api/series/draft_batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ project: currentProject, start_ep, end_ep, auto_review: true, max_rewrites: 1 }),
+        body: JSON.stringify({ project: currentProject, start_ep, end_ep, auto_review: true, max_rewrites: 2 }),
       });
       const data = await res.json();
       if (data.success) showToast(`⚡ ${start_ep}~${end_ep} 순차 배치 집필(화별 체크포인트) 시작!`, "info");
@@ -3370,6 +3929,495 @@
       const data = await res.json();
       if (data.success) showToast("🌐 전회차 경계면 & 떡밥 Global Boundary Review 시작!", "info");
       else showToast("Global Review 실패: " + (data.error || ""), "error");
+    }
+    // ═══════════════════════════════════════════════════════════════════════
+    // ACP (Agent Client Protocol) Panel Controller
+    // ═══════════════════════════════════════════════════════════════════════
+    const ACP_QUICK_PROMPTS = [
+      "현재 프로젝트의 대본·바이블·브레이크다운 상태를 요약하고 다음 할 일을 알려줘",
+      "현재 대본의 초반 3초 훅과 결말 반전을 더 강하게 다듬어줘",
+      "현재 breakdown.json의 캐릭터/배경 일관성 누락 항목을 점검해줘"
+    ];
+
+    let acpState = null;
+    let acpLocalError = null;
+    let acpConnectingId = null;
+    let acpEventSource = null;
+    let acpLastStatus = null;
+    let acpRefreshTimer = null;
+
+    function toggleAcpPanel(forceOpen) {
+      const panel = document.getElementById("acpPanel");
+      const btn = document.getElementById("btnToggleAcp");
+      if (!panel) return;
+      const shouldOpen = typeof forceOpen === "boolean" ? forceOpen : panel.classList.contains("collapsed");
+      panel.classList.toggle("collapsed", !shouldOpen);
+      if (btn) btn.classList.toggle("open", shouldOpen);
+      localStorage.setItem("short_drama_acp_open", shouldOpen ? "1" : "0");
+      if (shouldOpen) {
+        const box = document.getElementById("acpMessages");
+        if (box) box.scrollTop = box.scrollHeight;
+      }
+    }
+
+    function initAcpPanel() {
+      const savedOpen = localStorage.getItem("short_drama_acp_open");
+      if (savedOpen === "1") toggleAcpPanel(true);
+
+      const input = document.getElementById("acpPromptInput");
+      if (input) {
+        input.addEventListener("keydown", (e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            if (acpState?.status !== "prompting") acpSendPrompt();
+          }
+        });
+      }
+
+      fetch("/api/acp/state")
+        .then((r) => r.json())
+        .then((data) => {
+          acpState = data;
+          renderAcpPanel();
+          syncAcpTarget();
+        })
+        .catch(() => {});
+
+      connectAcpEvents();
+    }
+
+    function connectAcpEvents() {
+      if (acpEventSource) {
+        try { acpEventSource.close(); } catch {}
+      }
+      const es = new EventSource("/api/acp/events");
+      acpEventSource = es;
+
+      es.addEventListener("acp-state", (ev) => {
+        try {
+          const next = JSON.parse(ev.data);
+          const prevStatus = acpLastStatus;
+          acpLastStatus = next.status;
+          acpState = next;
+          renderAcpPanel();
+          if (prevStatus === "prompting" && next.status === "ready") {
+            scheduleAcpProjectRefresh();
+          }
+        } catch {}
+      });
+
+      es.addEventListener("acp-message", (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (!acpState) return;
+          const idx = acpState.messages.findIndex((m) => m.id === msg.id);
+          if (idx >= 0) acpState.messages[idx] = msg;
+          else acpState.messages.push(msg);
+          renderAcpMessages();
+        } catch {}
+      });
+
+      es.addEventListener("acp-message-update", (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (!acpState) return;
+          const idx = acpState.messages.findIndex((m) => m.id === msg.id);
+          if (idx >= 0) acpState.messages[idx] = msg;
+          else acpState.messages.push(msg);
+          renderAcpMessages();
+        } catch {}
+      });
+
+      es.addEventListener("acp-file-changed", () => {
+        scheduleAcpProjectRefresh();
+      });
+    }
+
+    function scheduleAcpProjectRefresh() {
+      if (acpRefreshTimer) clearTimeout(acpRefreshTimer);
+      acpRefreshTimer = setTimeout(() => {
+        if (typeof refreshProjectData === "function") refreshProjectData();
+      }, 350);
+    }
+
+    async function syncAcpTarget() {
+      if (!currentProject) return;
+      const ep = isSeriesMode() ? currentEpisode : null;
+      const chip = document.getElementById("acpTargetChip");
+      const ctxLabel = document.getElementById("acpContextLabel");
+      const labelText = ep ? `${currentProject} / ${ep}` : currentProject;
+      if (chip) chip.textContent = `💬 ${labelText}`;
+      if (ctxLabel) ctxLabel.textContent = `현재 프로젝트(${labelText}) 컨텍스트 포함`;
+
+      try {
+        const res = await fetch("/api/acp/target", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ project: currentProject, episode: ep })
+        });
+        const data = await res.json();
+        if (data.ok && data.state) {
+          acpState = data.state;
+          renderAcpPanel();
+        }
+      } catch {}
+    }
+
+    function acpStatusLabel(st) {
+      if (!st) return "불러오는 중";
+      if (st.loggingIn) return "로그인 중...";
+      switch (st.status) {
+        case "ready": return "연결됨";
+        case "connecting": return "연결 중...";
+        case "prompting": return "응답 중...";
+        case "auth_required": return "로그인 필요";
+        case "error": return "오류";
+        default: return "연결 안 됨";
+      }
+    }
+
+    function escapeHtmlSafe(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderAcpMarkdown(rawText) {
+      const src = String(rawText || "");
+      const codeBlocks = [];
+      let text = src.replace(/```([\w-]*)\n?([\s\S]*?)```/g, (_, _lang, code) => {
+        const token = `@@CODEBLOCK_${codeBlocks.length}@@`;
+        codeBlocks.push(`<pre><code>${escapeHtmlSafe(code.replace(/\n$/, ""))}</code></pre>`);
+        return token;
+      });
+      text = escapeHtmlSafe(text);
+      text = text.replace(/`([^`\n]+)`/g, "<code>$1</code>");
+      text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      text = text.replace(/^### (.+)$/gm, "<strong>$1</strong>");
+      text = text.replace(/^## (.+)$/gm, "<strong>$1</strong>");
+      text = text.replace(/^# (.+)$/gm, "<strong>$1</strong>");
+
+      const blocks = text.split(/\n{2,}/).map((block) => {
+        const trimmed = block.trim();
+        if (!trimmed) return "";
+        if (/^@@CODEBLOCK_\d+@@$/.test(trimmed)) return trimmed;
+        const lines = trimmed.split("\n");
+        if (lines.every((l) => /^[-*]\s+/.test(l))) {
+          return "<ul>" + lines.map((l) => `<li>${l.replace(/^[-*]\s+/, "")}</li>`).join("") + "</ul>";
+        }
+        return `<p>${lines.join("<br>")}</p>`;
+      });
+
+      let html = blocks.filter(Boolean).join("");
+      codeBlocks.forEach((cb, i) => {
+        html = html.replace(`@@CODEBLOCK_${i}@@`, cb);
+      });
+      return html;
+    }
+
+    function renderAcpPanel() {
+      const st = acpState;
+      const status = st?.status || "disconnected";
+      const isPrompting = status === "prompting";
+      const activeProvider = (st?.providers || []).find((p) => p.id === st?.providerId) || null;
+
+      ["acpHeaderDot", "acpPanelDot"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.className = `acp-dot ${status}`;
+      });
+      const tag = document.getElementById("acpStatusTag");
+      if (tag) {
+        tag.className = `acp-status-tag ${status}`;
+        tag.textContent = acpStatusLabel(st);
+      }
+
+      const loginBtn = document.getElementById("acpLoginBtn");
+      const switchBtn = document.getElementById("acpSwitchAccountBtn");
+      const resetBtn = document.getElementById("acpResetBtn");
+      if (loginBtn) {
+        loginBtn.style.display = activeProvider?.installed && status !== "ready" ? "inline-block" : "none";
+        loginBtn.disabled = Boolean(st?.loggingIn) || isPrompting;
+        loginBtn.textContent = st?.loggingIn ? "로그인 중..." : "로그인하기";
+      }
+      if (switchBtn) {
+        switchBtn.style.display = activeProvider?.installed && status === "ready" ? "inline-block" : "none";
+        switchBtn.disabled = Boolean(st?.loggingIn) || isPrompting || Boolean(st?.modelChanging);
+        switchBtn.textContent = st?.loggingIn ? "전환 중..." : "계정 전환";
+      }
+      if (resetBtn) {
+        resetBtn.disabled = isPrompting || Boolean(st?.modelChanging);
+      }
+
+      // Provider tabs
+      const tabsEl = document.getElementById("acpProviderTabs");
+      if (tabsEl && st?.providers) {
+        tabsEl.innerHTML = st.providers.map((p) => {
+          const active = st.providerId === p.id;
+          const busy = acpConnectingId === p.id;
+          const disabled = isPrompting || Boolean(acpConnectingId) || Boolean(st.modelChanging);
+          const title = p.installed ? p.subtitle : `미설치 — ${p.installHint}`;
+          return `
+            <button type="button"
+              class="acp-provider-pill ${active ? "active" : ""} ${!p.installed ? "uninstalled" : ""}"
+              ${disabled ? "disabled" : ""}
+              title="${escapeHtmlSafe(title)}"
+              onclick="acpSelectProvider('${escapeHtmlSafe(p.id)}')">
+              <span class="acp-provider-check ${p.installed ? "ok" : ""}"></span>
+              <span>${busy ? "연결 중" : escapeHtmlSafe(p.name)}</span>
+            </button>
+          `;
+        }).join("");
+      }
+
+      // Model dropdown
+      const modelSel = document.getElementById("acpModelSelect");
+      if (modelSel) {
+        const opts = st?.models?.options || [];
+        modelSel.disabled = status !== "ready" || !opts.length || Boolean(st?.modelChanging);
+        if (!opts.length) {
+          modelSel.innerHTML = `<option value="">${status === "ready" ? "모델 선택 미지원" : "연결 후 모델 표시"}</option>`;
+        } else {
+          modelSel.innerHTML = opts.map((m) =>
+            `<option value="${escapeHtmlSafe(m.id)}" ${m.id === st.models.currentId ? "selected" : ""}>${escapeHtmlSafe(m.name)}</option>`
+          ).join("");
+        }
+      }
+
+      // Auto-approve checkbox
+      const autoCheck = document.getElementById("acpAutoApproveCheck");
+      if (autoCheck && st) autoCheck.checked = Boolean(st.autoApprove);
+
+      // Target chip
+      const ep = isSeriesMode() ? currentEpisode : null;
+      const labelText = ep ? `${currentProject} / ${ep}` : (currentProject || "workspace");
+      const chip = document.getElementById("acpTargetChip");
+      const ctxLabel = document.getElementById("acpContextLabel");
+      if (chip) chip.textContent = `💬 ${labelText}`;
+      if (ctxLabel) ctxLabel.textContent = `현재 프로젝트(${labelText}) 컨텍스트 포함`;
+
+      // Error box
+      const errBox = document.getElementById("acpErrorBox");
+      const errText = acpLocalError || st?.error;
+      if (errBox) {
+        if (errText) {
+          errBox.style.display = "block";
+          const hint = activeProvider && !activeProvider.installed
+            ? `<div class="acp-install-hint">설치/로그인: ${escapeHtmlSafe(activeProvider.installHint)}</div>`
+            : "";
+          errBox.innerHTML = `<div>${escapeHtmlSafe(errText)}</div>${hint}`;
+        } else {
+          errBox.style.display = "none";
+        }
+      }
+
+      // Composer footer
+      const hintEl = document.getElementById("acpComposerHint");
+      const sendBtn = document.getElementById("acpSendBtn");
+      const cancelBtn = document.getElementById("acpCancelBtn");
+      if (hintEl) {
+        hintEl.textContent = status === "ready"
+          ? `${activeProvider?.name || st.providerId} 세션 활성`
+          : isPrompting
+            ? "에이전트가 응답을 작성하는 중..."
+            : "메시지를 보내면 자동 연결돼";
+      }
+      if (sendBtn) sendBtn.style.display = isPrompting ? "none" : "inline-block";
+      if (cancelBtn) cancelBtn.style.display = isPrompting ? "inline-block" : "none";
+
+      renderAcpMessages();
+    }
+
+    function renderAcpMessages() {
+      const box = document.getElementById("acpMessages");
+      if (!box) return;
+      const st = acpState;
+      const isPrompting = st?.status === "prompting";
+      const msgs = st?.messages || [];
+
+      if (msgs.length === 0) {
+        box.innerHTML = `
+          <div class="acp-welcome">
+            <div class="acp-welcome-eyebrow">ACP STANDARD · LOCAL WORKSPACE</div>
+            <div class="acp-welcome-title">이 드라마 프로젝트 폴더에서 바로 대화하고 수정해봐</div>
+            <div class="acp-welcome-sub">
+              Gemini · Codex(GPT) · Claude 구독 OAuth 세션이 워크스페이스에 직접 연결돼.
+              대본이나 <code>bible.json</code>, <code>breakdown.json</code>을 수정하면 왼쪽 스튜디오 화면이 자동으로 갱신돼.
+            </div>
+            <div class="acp-quick-prompts">
+              ${ACP_QUICK_PROMPTS.map((q, idx) =>
+                `<button type="button" class="acp-quick-btn" ${isPrompting ? "disabled" : ""} onclick="acpSendPrompt(ACP_QUICK_PROMPTS[${idx}])">${escapeHtmlSafe(q)}</button>`
+              ).join("")}
+            </div>
+          </div>
+        `;
+      } else {
+        const providerName = (pid) => pid === "codex" ? "Codex (GPT)" : pid === "claude" ? "Claude" : "Gemini";
+        const msgsHtml = msgs.map((m) => {
+          const ts = m.createdAt ? new Date(m.createdAt).toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit" }) : "";
+          const thoughtHtml = m.thought
+            ? `<details class="acp-thought"><summary>생각 과정</summary><div class="acp-thought-body">${escapeHtmlSafe(m.thought)}</div></details>`
+            : "";
+          const toolsHtml = Array.isArray(m.tools) && m.tools.length > 0
+            ? `<div class="acp-tools">${m.tools.map((t) => {
+                const icon = t.status === "completed" ? "✓" : t.status === "failed" ? "!" : "⋯";
+                return `<div class="acp-tool-chip ${escapeHtmlSafe(t.status || "")}"><span>${icon}</span><span class="acp-tool-title">${escapeHtmlSafe(t.title || "도구 실행")}</span></div>`;
+              }).join("")}</div>`
+            : "";
+          const bubbleHtml = m.role === "user"
+            ? `<div class="acp-bubble user">${escapeHtmlSafe(m.text)}</div>`
+            : `<div class="acp-bubble assistant">${renderAcpMarkdown(m.text || (isPrompting ? "생각하는 중..." : ""))}</div>`;
+
+          return `
+            <div class="acp-msg ${escapeHtmlSafe(m.role)}">
+              <div class="acp-msg-meta">
+                <span>${m.role === "user" ? "나" : providerName(m.providerId)}</span>
+                <span>${ts}</span>
+              </div>
+              ${thoughtHtml}
+              ${toolsHtml}
+              ${bubbleHtml}
+            </div>
+          `;
+        }).join("");
+
+        const permsHtml = (st?.pendingPermissions || []).map((perm) => `
+          <div class="acp-perm-card">
+            <div class="acp-perm-title">권한 승인 요청: ${escapeHtmlSafe(perm.title)}</div>
+            <div class="acp-perm-actions">
+              ${(perm.options || []).map((opt) => `
+                <button type="button"
+                  class="acp-perm-btn ${String(opt.kind || "").startsWith("allow") ? "allow" : "reject"}"
+                  onclick="acpResolvePermission('${escapeHtmlSafe(perm.id)}', '${escapeHtmlSafe(opt.optionId)}')">
+                  ${escapeHtmlSafe(opt.name)}
+                </button>
+              `).join("")}
+            </div>
+          </div>
+        `).join("");
+
+        box.innerHTML = msgsHtml + permsHtml;
+      }
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function acpSelectProvider(providerId) {
+      acpLocalError = null;
+      acpConnectingId = providerId;
+      renderAcpPanel();
+      try {
+        const res = await fetch("/api/acp/connect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerId })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) acpLocalError = data.message || "연결에 실패했어.";
+      } catch {
+        acpLocalError = "백엔드와 통신할 수 없어.";
+      } finally {
+        acpConnectingId = null;
+        renderAcpPanel();
+      }
+    }
+
+    async function acpSelectModel(modelId) {
+      if (!modelId) return;
+      acpLocalError = null;
+      try {
+        const res = await fetch("/api/acp/model", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ modelId })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          acpLocalError = data.message || "모델 변경에 실패했어.";
+          renderAcpPanel();
+        }
+      } catch {
+        acpLocalError = "백엔드와 통신할 수 없어.";
+        renderAcpPanel();
+      }
+    }
+
+    async function acpSendPrompt(overrideText) {
+      const inputEl = document.getElementById("acpPromptInput");
+      const text = String(overrideText !== undefined ? overrideText : (inputEl?.value || "")).trim();
+      if (!text) return;
+      acpLocalError = null;
+      if (overrideText === undefined && inputEl) inputEl.value = "";
+
+      const attachCtx = document.getElementById("acpAttachContextCheck")?.checked;
+      const context = attachCtx && currentProject
+        ? { project: currentProject, episode: isSeriesMode() ? currentEpisode : null }
+        : null;
+
+      try {
+        const res = await fetch("/api/acp/prompt", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, context })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          acpLocalError = data.message || "메시지 전송 실패";
+          renderAcpPanel();
+        }
+      } catch {
+        acpLocalError = "서버에 연결할 수 없어.";
+        renderAcpPanel();
+      }
+    }
+
+    async function acpCancel() {
+      await fetch("/api/acp/cancel", { method: "POST" });
+    }
+
+    async function acpReset() {
+      acpLocalError = null;
+      await fetch("/api/acp/reset", { method: "POST" });
+    }
+
+    async function acpToggleAutoApprove(checked) {
+      await fetch("/api/acp/auto-approve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ autoApprove: Boolean(checked) })
+      });
+    }
+
+    async function acpResolvePermission(permissionId, optionId) {
+      await fetch("/api/acp/permission", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ permissionId, optionId })
+      });
+    }
+
+    async function acpLogin(forceSwitch) {
+      if (!acpState) return;
+      const activeProvider = (acpState.providers || []).find((p) => p.id === acpState.providerId);
+      if (forceSwitch && !window.confirm(`${activeProvider?.name || acpState.providerId} 계정을 로그아웃하고 다른 아이디로 다시 로그인할까?`)) {
+        return;
+      }
+      acpLocalError = null;
+      try {
+        const res = await fetch("/api/acp/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerId: acpState.providerId, forceSwitch: Boolean(forceSwitch) })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          acpLocalError = data.message || "로그인을 시작할 수 없어.";
+          renderAcpPanel();
+        }
+      } catch {
+        acpLocalError = "백엔드와 통신할 수 없어.";
+        renderAcpPanel();
+      }
     }
   </script>
 </body>

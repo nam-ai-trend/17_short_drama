@@ -11,7 +11,7 @@ FLOW_PREFIX = "flow:"
 DEFAULT_HIGGSFIELD_VIDEO = "seedance_2_0_mini"
 DEFAULT_HIGGSFIELD_IMAGE = "nano_banana_2_1"
 DEFAULT_FLOW_VIDEO = "flow:omni-1.2-flash"
-DEFAULT_FLOW_IMAGE = "flow:nano-2.1"
+DEFAULT_FLOW_IMAGE = "flow:nano-3"
 
 FLOW_VIDEO_SPECS: Dict[str, Dict[str, Any]] = {
     "omni-1.2-flash": {
@@ -31,11 +31,21 @@ FLOW_VIDEO_SPECS: Dict[str, Dict[str, Any]] = {
 }
 
 FLOW_IMAGE_SPECS: Dict[str, Dict[str, Any]] = {
+    "nano-3": {
+        "id": "flow:nano-3",
+        "cli_model": "nano-3",
+        "name": "Flow Nano Banana 3",
+        "badge": "Flow 기본 / 최대 14장 레퍼런스",
+        "credits": "Google Flow",
+        "tier": "flagship",
+        "provider": "flow",
+        "ref_cap": 14,
+    },
     "nano-2.1": {
         "id": "flow:nano-2.1",
         "cli_model": "nano-2.1",
         "name": "Flow Nano Banana 2.1",
-        "badge": "Flow 기본 / 최대 10장 레퍼런스",
+        "badge": "최대 10장 레퍼런스",
         "credits": "Google Flow",
         "tier": "standard",
         "provider": "flow",
@@ -99,7 +109,15 @@ def get_flow_video_spec(model: str) -> Dict[str, Any]:
 
 def get_flow_image_spec(model: str) -> Dict[str, Any]:
     key = strip_flow_prefix(model)
-    aliases = {"nano2": "nano-2.1", "nano21": "nano-2.1", "nano2.1": "nano-2.1"}
+    aliases = {
+        "nano3": "nano-3",
+        "beluga": "nano-3",
+        "beluga_thinking_med": "nano-3",
+        "BELUGA_THINKING_MED": "nano-3",
+        "nano2": "nano-2.1",
+        "nano21": "nano-2.1",
+        "nano2.1": "nano-2.1",
+    }
     key = aliases.get(key, key)
     if key not in FLOW_IMAGE_SPECS:
         raise ValueError(f"지원하지 않는 Flow 이미지 모델입니다: {model}")

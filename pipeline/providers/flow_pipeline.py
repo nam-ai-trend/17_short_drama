@@ -43,6 +43,7 @@ from pipeline.providers.flow_client import (
     ensure_flow_project,
     extract_media_id,
     run_flow_cmd,
+    run_flow_with_fallback,
 )
 from pipeline.providers.flow_prompt_builder import (
     build_flow_state_ref_i2i_prompt,
@@ -289,7 +290,7 @@ def run_flow_stage2_assets(
     project_dir: Union[str, Path],
     project_name: str,
     *,
-    image_model: str = "flow:nano-2.1",
+    image_model: str = "flow:nano-3",
     skip_existing: bool = False,
     log_fn: Optional[Callable[[str], None]] = None,
     progress_fn: Optional[Callable[[int, str], None]] = None,
@@ -308,11 +309,7 @@ def run_flow_stage2_assets(
     if not plan_file.is_file():
         raise RuntimeError("마스터 시트 계획(master_sheets_plan.json)을 찾을 수 없습니다.")
 
-    flow_project_id = ensure_flow_project(proj_dir, project_name, profile=profile, log_fn=log_fn)
-    if flow_project_id:
-        save_provider_settings(proj_dir, {"provider": "flow", "flow_project_id": flow_project_id})
-    else:
-        save_provider_settings(proj_dir, {"provider": "flow"})
+    save_provider_settings(proj_dir, {"provider": "flow"})
 
     plan = read_json(plan_file)
     flattened: List[Tuple[str, Dict[str, Any]]] = []
@@ -344,17 +341,28 @@ def run_flow_stage2_assets(
         with tempfile.NamedTemporaryFile(dir=target_path.parent, suffix=".png", delete=False) as tmp:
             tmp_path = Path(tmp.name)
         try:
-            cmd = build_t2i_cmd(
-                sheet_meta["prompt"],
-                tmp_path,
-                model=img_spec["cli_model"],
-                aspect="16:9",
-                project_id=flow_project_id,
-                profile=profile,
+            res = run_flow_with_fallback(
+                lambda prof, pid: build_t2i_cmd(
+                    sheet_meta["prompt"],
+                    tmp_path,
+                    model=img_spec["cli_model"],
+                    aspect="16:9",
+                    project_id=pid,
+                    profile=prof,
+                ),
+                proj_dir,
+                project_name,
+                configured_profile=profile,
+                jitter_seconds=jitter,
+                log_fn=log_fn,
+                runner=run_flow_cmd,
             )
-            res = run_flow_cmd(cmd, profile=profile, jitter_seconds=jitter, log_fn=log_fn)
             if res["returncode"] != 0 or not tmp_path.is_file() or tmp_path.stat().st_size == 0:
-                raise RuntimeError(f"{target_path.name} Flow 마스터 시트 생성 실패: {res['stdout'].strip() or res['returncode']}")
+                raise RuntimeError(f"{target_path.name} Flow 마스터 시트 생성 실패: {classify_flow_error(res['stdout'], res['returncode'])}")
+            used_profile = res.get("profile") or profile
+            used_project_id = res.get("project_id") or None
+            if used_project_id:
+                save_provider_settings(proj_dir, {"provider": "flow", "flow_project_id": used_project_id})
 
             # Optional 2K upscale for dense sheets (especially 3+ characters)
             media_id = extract_media_id(res["json"])
@@ -366,9 +374,9 @@ def run_flow_stage2_assets(
                     log_fn(f"🔍 {target_path.name} 2K 업스케일 요청 중 (media_id={media_id})...")
                 up_dir = ensure_dir(target_path.parent / "_upscale_tmp")
                 up_cmd = build_image_upscale_cmd(
-                    media_id, up_dir, scale="2k", project_id=flow_project_id, profile=profile
+                    media_id, up_dir, scale="2k", project_id=used_project_id, profile=used_profile
                 )
-                up_res = run_flow_cmd(up_cmd, profile=profile, jitter_seconds=1.0, log_fn=log_fn)
+                up_res = run_flow_cmd(up_cmd, profile=used_profile, jitter_seconds=1.0, log_fn=log_fn)
                 if up_res["returncode"] == 0:
                     upscaled_files = sorted(up_dir.glob("*.png"), key=lambda p: p.stat().st_mtime, reverse=True)
                     if upscaled_files:
@@ -417,7 +425,7 @@ def run_flow_single_keyframe(
     episode_id: str,
     segment_id: str,
     *,
-    image_model: str = "flow:nano-2.1",
+    image_model: str = "flow:nano-3",
     video_model: str = "flow:omni-1.2-flash",
     log_fn: Optional[Callable[[str], None]] = None,
 ) -> Path:
@@ -428,7 +436,6 @@ def run_flow_single_keyframe(
     img_spec = get_flow_image_spec(image_model)
 
     validate_master_assets(proj_dir, episode_id=episode_id)
-    flow_project_id = ensure_flow_project(proj_dir, project_name, profile=profile, log_fn=log_fn)
     tasks = prepare_keyframe_tasks(proj_dir, episode_id)
     task = next((t for t in tasks if t.get("segment_id") == segment_id), None)
     if not task:
@@ -440,27 +447,37 @@ def run_flow_single_keyframe(
     if log_fn:
         log_fn(f"🖼️ Google Flow {img_spec['name']}로 {segment_id} 키프레임 생성 (refs={len(refs)}/{img_spec['ref_cap']})...")
     if refs:
-        cmd = build_i2i_cmd(
+        cmd_builder = lambda prof, pid: build_i2i_cmd(
             task["prompt"],
             refs,
             target_kf_path,
             model=img_spec["cli_model"],
             aspect="9:16",
-            project_id=flow_project_id,
-            profile=profile,
+            project_id=pid,
+            profile=prof,
         )
     else:
-        cmd = build_t2i_cmd(
+        cmd_builder = lambda prof, pid: build_t2i_cmd(
             task["prompt"],
             target_kf_path,
             model=img_spec["cli_model"],
             aspect="9:16",
-            project_id=flow_project_id,
-            profile=profile,
+            project_id=pid,
+            profile=prof,
         )
-    res = run_flow_cmd(cmd, profile=profile, jitter_seconds=jitter, log_fn=log_fn)
+    res = run_flow_with_fallback(
+        cmd_builder,
+        proj_dir,
+        project_name,
+        configured_profile=profile,
+        jitter_seconds=jitter,
+        log_fn=log_fn,
+        runner=run_flow_cmd,
+    )
     if res["returncode"] != 0 or not target_kf_path.is_file() or target_kf_path.stat().st_size == 0:
         raise RuntimeError(f"{segment_id} Flow 키프레임 생성 실패: {classify_flow_error(res['stdout'], res['returncode'])}")
+    if res.get("project_id"):
+        save_provider_settings(proj_dir, {"provider": "flow", "flow_project_id": res["project_id"]})
     _normalize_saved_png(target_kf_path)
     if bool(settings.get("remove_watermark", True)):
         _maybe_remove_watermark(target_kf_path, log_fn=log_fn)
@@ -472,7 +489,7 @@ def run_flow_stage4_keyframes(
     project_name: str,
     episode_id: str = "EP001",
     *,
-    image_model: str = "flow:nano-2.1",
+    image_model: str = "flow:nano-3",
     video_model: str = "flow:omni-1.2-flash",
     skip_existing: bool = False,
     log_fn: Optional[Callable[[str], None]] = None,
@@ -563,7 +580,7 @@ def render_flow_state_reference_image(
     keyframe_task: Dict[str, Any],
     previous_id: str,
     *,
-    image_model: str = "flow:nano-2.1",
+    image_model: str = "flow:nano-3",
     flow_project_id: Optional[str] = None,
     profile: Optional[str] = None,
     jitter: float = 2.5,
@@ -621,16 +638,24 @@ def render_flow_state_reference_image(
 
     if log_fn:
         log_fn(f"🎨 {seg_id}: Flow 2단계 상태 합성(i2i) 생성 중 (refs={len(all_refs)}, 이전 끝프레임 포함)...")
-    cmd = build_i2i_cmd(
-        i2i_prompt,
-        all_refs,
-        target,
-        model=img_spec["cli_model"],
-        aspect="9:16",
-        project_id=flow_project_id,
-        profile=profile,
+    res = run_flow_with_fallback(
+        lambda prof, pid: build_i2i_cmd(
+            i2i_prompt,
+            all_refs,
+            target,
+            model=img_spec["cli_model"],
+            aspect="9:16",
+            project_id=pid or flow_project_id,
+            profile=prof,
+        ),
+        proj_dir,
+        project_name,
+        configured_profile=profile,
+        jitter_seconds=jitter,
+        log_fn=log_fn,
+        use_project=flow_project_id is None and run_flow_cmd.__module__ == "pipeline.providers.flow_client",
+        runner=run_flow_cmd,
     )
-    res = run_flow_cmd(cmd, profile=profile, jitter_seconds=jitter, log_fn=log_fn)
     if res["returncode"] != 0 or not target.is_file() or target.stat().st_size == 0:
         raise RuntimeError(f"{seg_id} Flow 상태 합성 이미지 생성 실패: {classify_flow_error(res['stdout'], res['returncode'])}")
     _normalize_saved_png(target)
@@ -652,7 +677,7 @@ def run_flow_single_take(
     segment_id: str,
     *,
     video_model: str = "flow:omni-1.2-flash",
-    image_model: str = "flow:nano-2.1",
+    image_model: str = "flow:nano-3",
     log_fn: Optional[Callable[[str], None]] = None,
 ) -> Path:
     proj_dir = Path(project_dir)
@@ -677,13 +702,12 @@ def run_flow_single_take(
     c_modes = load_continuity_modes(proj_dir, episode_id)
     g_modes = load_flow_generation_modes(proj_dir, episode_id)
     c_mode = c_modes.get(segment_id, plan["decisions"].get(segment_id, {}).get("mode", "keyframe")) if seg_index else "keyframe"
-    g_mode = recommend_segment_generation_mode(segment, c_mode, video_model, g_modes.get(segment_id))
+    prev_seg = segments[seg_index - 1] if seg_index else None
+    g_mode = recommend_segment_generation_mode(
+        segment, c_mode, video_model, g_modes.get(segment_id), previous_segment=prev_seg
+    )
 
-    flow_project_id = ensure_flow_project(proj_dir, project_name, profile=profile, log_fn=log_fn)
-    if flow_project_id:
-        save_provider_settings(proj_dir, {"provider": "flow", "flow_project_id": flow_project_id})
-    else:
-        save_provider_settings(proj_dir, {"provider": "flow"})
+    save_provider_settings(proj_dir, {"provider": "flow"})
 
     bible = read_json(proj_dir / "bible.json") if (proj_dir / "bible.json").is_file() else {}
     names = {c["id"]: c.get("name", c["id"]) for c in bible.get("characters", []) if isinstance(c, dict) and c.get("id")}
@@ -710,7 +734,7 @@ def run_flow_single_take(
         )
         if log_fn:
             log_fn(f"🎥 Google Flow {vid_spec['name']} R2V 렌더링: {segment_id} ({duration}초, refs={len(refs_meta)}/{vid_spec['ref_cap']})")
-        cmd = build_r2v_cmd(
+        cmd_builder = lambda prof, pid: build_r2v_cmd(
             prompt,
             [r["path"] for r in refs_meta],
             target_take,
@@ -718,8 +742,8 @@ def run_flow_single_take(
             aspect="9:16",
             duration=duration,
             resolution=resolution if resolution in vid_spec["resolutions"] else None,
-            project_id=flow_project_id,
-            profile=profile,
+            project_id=pid,
+            profile=prof,
         )
     else:
         # I2V path: resolve initial frame by continuity mode
@@ -734,7 +758,7 @@ def run_flow_single_take(
                 raise RuntimeError(f"{segment_id}: state_reference 키프레임 계획 정보를 찾을 수 없습니다.")
             init_frame = render_flow_state_reference_image(
                 proj_dir, project_name, episode_id, kf_task, previous_id,
-                image_model=image_model, flow_project_id=flow_project_id, profile=profile, jitter=jitter, log_fn=log_fn,
+                image_model=image_model, profile=profile, jitter=jitter, log_fn=log_fn,
             )
         else:
             init_frame = ep_dir / "keyframes" / f"{segment_id}.png"
@@ -746,7 +770,7 @@ def run_flow_single_take(
         )
         if log_fn:
             log_fn(f"🎥 Google Flow {vid_spec['name']} I2V 렌더링: {segment_id} ({duration}초, mode={c_mode}, frame={init_frame.name})")
-        cmd = build_i2v_cmd(
+        cmd_builder = lambda prof, pid: build_i2v_cmd(
             init_frame,
             prompt,
             target_take,
@@ -754,13 +778,24 @@ def run_flow_single_take(
             aspect="9:16",
             duration=duration,
             resolution=resolution if resolution in vid_spec["resolutions"] else None,
-            project_id=flow_project_id,
-            profile=profile,
+            project_id=pid,
+            profile=prof,
         )
 
-    res = run_flow_cmd(cmd, profile=profile, jitter_seconds=jitter, timeout=1200, log_fn=log_fn)
+    res = run_flow_with_fallback(
+        cmd_builder,
+        proj_dir,
+        project_name,
+        configured_profile=profile,
+        jitter_seconds=jitter,
+        timeout=1200,
+        log_fn=log_fn,
+        runner=run_flow_cmd,
+    )
     if res["returncode"] != 0 or not target_take.is_file() or target_take.stat().st_size == 0:
         raise RuntimeError(f"{segment_id} Flow 영상 생성 실패: {classify_flow_error(res['stdout'], res['returncode'])}")
+    if res.get("project_id"):
+        save_provider_settings(proj_dir, {"provider": "flow", "flow_project_id": res["project_id"]})
 
     if remove_wm:
         _maybe_remove_watermark(target_take, log_fn=log_fn)
@@ -774,7 +809,7 @@ def run_flow_stage5_takes(
     episode_id: str = "EP001",
     *,
     video_model: str = "flow:omni-1.2-flash",
-    image_model: str = "flow:nano-2.1",
+    image_model: str = "flow:nano-3",
     skip_existing: bool = False,
     log_fn: Optional[Callable[[str], None]] = None,
     progress_fn: Optional[Callable[[int, str], None]] = None,

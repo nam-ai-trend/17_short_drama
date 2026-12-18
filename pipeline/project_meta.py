@@ -63,22 +63,29 @@ VISUAL_STYLE_PRESETS: Dict[str, Dict[str, str]] = {
         "label": "🏰 서양풍 (유럽 로판·황실 귀족)",
         "short_label": "서양풍 로판",
         "character_directive": (
-            "Photorealistic European royal aristocracy live-action actors, striking youthful noble features "
-            "(blonde/raven hair, emerald/ice-blue eyes, sculpted jawlines), ornate 19th-century European royal "
-            "military uniforms with gold epaulettes and embroidery, rich burgundy/navy velvet ballgowns, jeweled tiaras "
-            "and drop earrings — hyper-detailed live-action period romance-fantasy film look"
+            "Authentic live-action British and Western European Caucasian film actors (100% Western European heritage, "
+            "distinct European bone structure), real unretouched human skin pores, subtle natural imperfections, "
+            "natural flyaway hair strands, realistic expressive eyes, photographed on ARRI Alexa / 35mm cinema lens. "
+            "Authentic 19th-century European historical tailoring (heavy woven wool royal military uniforms with real brass "
+            "buttons and braided gold epaulettes, genuine silk and velvet period gowns with hand-stitched embroidery, real "
+            "metal and gemstone jewelry) — authentic BBC / HBO live-action period film photography (like Pride & Prejudice, "
+            "The Crown, Bridgerton), strictly NO CGI, NO 3D render, NO digital painting, NO illustration, NO plastic airbrushed skin"
         ),
         "scene_directive": (
-            "Opulent baroque European palace halls, grand chandeliers, hundreds of warm flickering candles, "
-            "gilded marble columns, crimson velvet drapes, ornate royal bedchambers and banquet ballrooms"
+            "Real historical European palace interiors photographed on location on 35mm cinema film (Versailles, Vienna, "
+            "and British stately home realism), authentic aged marble columns, real beeswax candles with natural warm flame "
+            "falloff, heavy woven velvet drapes, genuine antique wood and gilt moldings — live-action period film production "
+            "photography, strictly NO CGI, NO 3D game render, NO fantasy concept art"
         ),
         "lighting_directive": (
-            "Warm golden candlelight and grand chandelier glow, shallow depth of field, rich jewel-tone color grading, "
-            "prestigious Netflix/BBC period drama cinematography"
+            "Naturalistic 35mm Kodak film / ARRI Alexa cinematography, authentic soft studio or practical candlelight falloff, "
+            "subtle natural optical grain, realistic shadows and shallow depth of field, prestigious BBC/HBO live-action period "
+            "drama film color grading"
         ),
         "naming_directive": (
             "서양 로판 귀족 작명(예: 아델라이드 공녀, 루시안 대공, 카시안 황태자, 벨라 공작부인 등)을 사용하되, "
-            "대사는 찰진 한국어 K-막장 로판 말투(하오체/귀족 반말·존댓말 믹스)로 작성하세요."
+            "대사는 찰진 한국어 K-막장 로판 말투(하오체/귀족 반말·존댓말 믹스)로 작성하세요. "
+            "인물 외형(appearance) 영문 묘사 시 반드시 'Caucasian/European live-action actor' 인종과 실제 영화 배우 느낌의 자연스러운 피부·이목구비를 명시하세요."
         ),
     },
     "chinese_glam": {
@@ -251,8 +258,8 @@ def save_project_meta(project_dir: Union[str, Path], meta: Dict[str, Any]) -> Di
     }
     write_json(pdir / PROJECT_META_FILE, normalized)
 
-    # Keep story_settings.json synced for existing One-Shot / Stage 3 runtime helpers (60/90/120 nearest)
-    nearest_legacy = min((30, 60, 90, 120), key=lambda d: abs(d - target_duration))
+    # Keep story_settings.json synced for existing One-Shot / Stage 3 runtime helpers
+    nearest_legacy = min((30, 45, 60, 75, 90, 120), key=lambda d: abs(d - target_duration))
     save_target_duration(pdir, nearest_legacy)
     return normalized
 

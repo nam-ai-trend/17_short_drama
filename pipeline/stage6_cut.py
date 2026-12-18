@@ -266,30 +266,88 @@ def review_transcribed_dialogue(expected: str, heard: str, duration: Optional[fl
     normalize = lambda value: re.sub(r'[^\w가-힣]', '', value.lower(), flags=re.UNICODE)
     expected_norm, heard_norm = normalize(expected), normalize(heard)
     similarity = SequenceMatcher(None, expected_norm, heard_norm).ratio() if expected_norm else 1.0
-    end_cut_risk = duration is not None and speech_end is not None and duration > 0 and duration - speech_end <= 0.3
-    # AI 영상 모델의 한국어 발음 뭉개짐 한계로 인한 유사도 기준 경고(0.96) 제거: 영상 끝 잘림(end_cut_risk)만 확인
-    return {"expected": expected, "transcribed": heard, "similarity": round(similarity, 2),
-            "speech_end": speech_end, "duration": duration, "end_cut_risk": end_cut_risk,
-            "needs_review": bool(end_cut_risk)}
 
-STRONG_ENDINGS = ('고', '며', '면서', '는데', '은데', '지만', '으나', '어서', '아서', '여서', '니까', '으니', '으면', '면', '더니', '려고', '으려고', '도록', '없이')
+    # Tail-completion QA: verify the final clause/phrase was actually finished rather than cut off mid-word
+    tail_len = min(6, max(2, len(expected_norm))) if expected_norm else 0
+    expected_tail = expected_norm[-tail_len:] if tail_len else ""
+    heard_tail = heard_norm[-tail_len:] if (tail_len and heard_norm) else ""
+    tail_similarity = jamo_similarity(expected_tail, heard_tail) if expected_tail else 1.0
+    # Also check if the last spoken word/phrase appears near the end of heard_norm (tolerates trailing filler)
+    if expected_tail and heard_norm and expected_tail in heard_norm[-(tail_len + 4):]:
+        tail_similarity = max(tail_similarity, 1.0)
+    speech_completed = True if not expected_norm else (tail_similarity >= 0.65 and len(heard_norm) >= max(1, len(expected_norm) - max(4, int(len(expected_norm) * 0.2))))
+
+    end_cut_risk = duration is not None and speech_end is not None and duration > 0 and duration - speech_end <= 0.3
+    # Flag review when tail speech was cut off (speech_completed is False) OR clip ended mid-speech
+    needs_review = (not speech_completed) or (bool(end_cut_risk) and tail_similarity < 0.85)
+    return {
+        "expected": expected,
+        "transcribed": heard,
+        "similarity": round(similarity, 2),
+        "tail_similarity": round(tail_similarity, 2),
+        "speech_completed": bool(speech_completed),
+        "speech_end": speech_end,
+        "duration": duration,
+        "end_cut_risk": bool(end_cut_risk),
+        "needs_review": bool(needs_review),
+    }
+
+SENTENCE_ENDINGS = (
+    '습니다', '입니다', '랍니다', '합니다', '됩니다', '겠습니다',
+    '었어요', '았어요', '겠어요', '네요', '게요', '까요', '군요', '구나',
+    '잖아', '잖아요', '거든요', '래요', '대요', '어요', '아요', '해요',
+    '돼요', '예요', '이에요', '지요', '죠', '네', '군', '다', '나', '냐', '까', '요'
+)
+STRONG_ENDINGS = ('고', '며', '면서', '는데', '은데', '지만', '으나', '어서', '아서', '여서', '니까', '으니', '으면', '면', '더니', '려고', '으려고', '도록', '없이', '으러', '러')
 MID_ENDINGS = ('은', '는', '이', '가', '을', '를', '에서', '에게', '으로', '로', '까지', '부터', '하고', '와', '과')
 
-BOUND_FOLLOWERS = ('원', '원씩', '원짜리', '원이야', '원을', '원의', '명', '개', '번', '살', '년', '월', '일', '줄', '수', '것', '거', '게', '때', '뿐', '채', '만큼', '대로')
+# Exact-match bound nouns, counters, and 1-syllable auxiliary verbs
+EXACT_BOUND_FOLLOWERS = (
+    '원', '명', '개', '번', '살', '년', '월', '일',
+    '줄', '수', '것', '거', '게', '때', '뿐', '채',
+    '봐', '줘', '돼', '해', '가', '와', '놔', '둬'
+)
+# Multi-syllable prefix-match auxiliary verbs & bound units (safe from false positives like '오늘은')
+PREFIX_BOUND_FOLLOWERS = (
+    '원씩', '원짜리', '원이야', '원을', '원의', '만큼', '대로',
+    '드릴', '드려', '드리', '드립', '볼게', '볼까', '보고', '보세', '보여',
+    '줄게', '줄까', '주세', '있어', '있나', '있습', '있지', '있는', '있을',
+    '없어', '없나', '없습', '없는', '싶어', '싶다', '싶은', '싶네',
+    '않아', '않고', '않는', '않습', '말고', '마세', '버리', '버렸', '버릴',
+    '놓아', '놓고', '두고', '두세', '돼요', '된다', '될까', '될게', '될까요',
+    '할게', '할까', '해서', '해도'
+)
 
 def _score_split_point(w: str, next_w: str = "") -> int:
-    w_clean = re.sub(r'[^\w가-힣]', '', w)
+    w_raw = w.strip()
+    w_clean = re.sub(r'[^\w가-힣]', '', w_raw)
     next_clean = re.sub(r'[^\w가-힣]', '', next_w)
     if not w_clean:
         return 0
-    # Strongly penalize breaking between number+unit ("15만 / 원씩") or modifier+bound noun ("키운 / 줄", "알 / 수")
-    if next_clean and any(next_clean == bf or next_clean.startswith(bf) for bf in BOUND_FOLLOWERS):
-        return -15
+    # Explicit punctuation boundary is always best
+    if w_raw and w_raw[-1] in ('.', '!', '?', '…'):
+        return 25
+    # Strongly penalize breaking before bound nouns, units, or auxiliary verbs
+    # e.g. "행복하게 해 / 드릴 수 있습니다", "기사 식당 가 / 볼게요", "15만 / 원씩"
+    # Exception: breaking between a '-게' adverb and '해' ("어머님도 행복하게 / 해 드릴 수 있습니다.") is natural
+    if next_clean and (
+        (next_clean in EXACT_BOUND_FOLLOWERS and not (next_clean == '해' and w_clean.endswith('게')))
+        or any(next_clean.startswith(bf) for bf in PREFIX_BOUND_FOLLOWERS)
+    ):
+        return -25
+    # Strongly penalize breaking right after a single-syllable verb/adverb/determiner (e.g. "가", "해", "내", "더", "못")
+    # unless it has explicit punctuation like "네?" or "자,"
+    if len(w_clean) == 1 and (not w_raw or w_raw[-1] not in (',', '.', '!', '?', '…')):
+        return -18
+    # Unpunctuated Korean sentence endings (e.g. "음 오늘도 잘생겼네 / 오늘은 또...")
+    # Skip comma-ended vocatives/clauses (e.g. "자네,") which are NOT sentence endings
+    if (not w_raw.endswith(",")) and len(w_clean) >= 2 and any(w_clean.endswith(e) for e in SENTENCE_ENDINGS):
+        return 22
     for e in STRONG_ENDINGS:
-        if w_clean.endswith(e):
+        if len(w_clean) > len(e) and w_clean.endswith(e):
             return 10
     for e in MID_ENDINGS:
-        if w_clean.endswith(e):
+        if len(w_clean) > len(e) and w_clean.endswith(e):
             return 5
     return 1
 
@@ -306,8 +364,15 @@ def _split_by_words(text: str, max_len: int = 16) -> List[str]:
     
     for i in range(len(words) - 1):
         cur_len += len(words[i]) + (1 if i > 0 else 0)
+        rem_len = total_len - cur_len - 1
         dist_from_mid = abs(cur_len - (total_len / 2))
-        sem_score = _score_split_point(words[i], words[i + 1]) * 3.5 - (dist_from_mid * 0.4)
+        orphan_penalty = 0.0
+        # Penalize leaving a tiny 1-word orphan chunk (<=5 chars) on either side
+        if i == 0 and cur_len <= 5:
+            orphan_penalty += 18.0
+        if i == len(words) - 2 and rem_len <= 5:
+            orphan_penalty += 22.0
+        sem_score = _score_split_point(words[i], words[i + 1]) * 3.5 - (dist_from_mid * 0.4) - orphan_penalty
         if sem_score > best_score:
             best_score = sem_score
             best_idx = i + 1
@@ -369,8 +434,15 @@ def _split_tokens_by_words(tokens: List[Dict[str, Any]], max_len: int = 16) -> L
 
     for i in range(len(words) - 1):
         cur_len += len(words[i]) + (1 if i > 0 else 0)
+        rem_len = total_len - cur_len - 1
         dist_from_mid = abs(cur_len - (total_len / 2))
-        sem_score = _score_split_point(words[i], words[i + 1]) * 3.5 - (dist_from_mid * 0.4)
+        orphan_penalty = 0.0
+        # Penalize leaving a tiny 1-word orphan chunk (<=5 chars) on either side (e.g. "볼게요", "자네,")
+        if i == 0 and cur_len <= 5:
+            orphan_penalty += 18.0
+        if i == len(words) - 2 and rem_len <= 5:
+            orphan_penalty += 22.0
+        sem_score = _score_split_point(words[i], words[i + 1]) * 3.5 - (dist_from_mid * 0.4) - orphan_penalty
         if sem_score > best_score:
             best_score = sem_score
             best_idx = i + 1
@@ -386,6 +458,43 @@ def _split_tokens_by_words(tokens: List[Dict[str, Any]], max_len: int = 16) -> L
         else:
             res.extend(_split_tokens_by_words(part, max_len))
     return res
+
+
+def _merge_tiny_comma_groups(comma_groups: List[List[Dict[str, Any]]], max_len: int) -> List[List[Dict[str, Any]]]:
+    """Merges very short leading comma vocatives/fragments (e.g. '자네,') into the following clause
+    so the semantic splitter can balance them cleanly (e.g. '자네, 내 딸을' / '행복하게 해 줄 자신 있나?')."""
+    if len(comma_groups) <= 1:
+        return comma_groups
+    merged: List[List[Dict[str, Any]]] = []
+    i = 0
+    while i < len(comma_groups):
+        grp = comma_groups[i]
+        grp_text = " ".join(str(t.get("word", "")).strip() for t in grp).strip()
+        if len(grp) == 1 and len(grp_text) <= 5 and i + 1 < len(comma_groups):
+            merged.append(grp + comma_groups[i + 1])
+            i += 2
+            continue
+        merged.append(grp)
+        i += 1
+    return merged
+
+
+def _merge_orphan_tail_chunks(chunks: List[List[Dict[str, Any]]], max_len: int) -> List[List[Dict[str, Any]]]:
+    """Prevents 1-word dangling tails (e.g. '볼게요') by absorbing them into the previous chunk when safe."""
+    if len(chunks) <= 1:
+        return chunks
+    out: List[List[Dict[str, Any]]] = [chunks[0]]
+    for ch in chunks[1:]:
+        ch_text = " ".join(str(t.get("word", "")).strip() for t in ch).strip()
+        prev = out[-1]
+        prev_text = " ".join(str(t.get("word", "")).strip() for t in prev).strip()
+        # Do not merge across hard sentence punctuation
+        prev_ends_sentence = bool(prev_text and prev_text[-1] in (".", "!", "?", "…"))
+        if (not prev_ends_sentence) and len(ch) == 1 and len(ch_text) <= 5 and (len(prev_text) + 1 + len(ch_text) <= max_len + 4):
+            out[-1] = prev + ch
+        else:
+            out.append(ch)
+    return out
 
 
 def split_word_tokens_smart(tokens: List[Dict[str, Any]], max_len: int = 16) -> List[Dict[str, Any]]:
@@ -418,7 +527,7 @@ def split_word_tokens_smart(tokens: List[Dict[str, Any]], max_len: int = 16) -> 
             token_chunks.append(grp)
             continue
 
-        # Split at comma boundaries if present
+        # Split at comma boundaries if present, merging tiny vocatives like "자네,"
         comma_groups: List[List[Dict[str, Any]]] = []
         sub: List[Dict[str, Any]] = []
         for tok in grp:
@@ -428,13 +537,16 @@ def split_word_tokens_smart(tokens: List[Dict[str, Any]], max_len: int = 16) -> 
                 sub = []
         if sub:
             comma_groups.append(sub)
+        comma_groups = _merge_tiny_comma_groups(comma_groups, max_len)
 
+        sent_chunks: List[List[Dict[str, Any]]] = []
         for cg in comma_groups:
             cg_text = " ".join(str(t.get("word", "")).strip() for t in cg).strip()
             if len(cg_text) <= max_len:
-                token_chunks.append(cg)
+                sent_chunks.append(cg)
             else:
-                token_chunks.extend(_split_tokens_by_words(cg, max_len))
+                sent_chunks.extend(_split_tokens_by_words(cg, max_len))
+        token_chunks.extend(_merge_orphan_tail_chunks(sent_chunks, max_len))
 
     # 3. Materialize chunks with exact Whisper word timestamps
     out: List[Dict[str, Any]] = []
@@ -450,24 +562,37 @@ def split_word_tokens_smart(tokens: List[Dict[str, Any]], max_len: int = 16) -> 
     return out
 
 
+def _shot_has_spoken_dialogue(shot: Dict[str, Any]) -> bool:
+    """Returns True if a breakdown shot explicitly plans spoken dialogue, False for silent/reaction shots."""
+    if not isinstance(shot, dict):
+        return False
+    if shot.get("lines"):
+        return True
+    audio = str(shot.get("audio") or "").lower()
+    if not audio:
+        return False
+    return bool(re.search(r"\b(speaks?|says?|delivers?|stammers?|whispers?|shouts?|dialogue|line)\b|대사|말한다|외친다|속삭인다", audio))
+
+
 def compute_smart_trim_window(
     seg_duration: float,
     first_speech_start: float,
     last_speech_end: float,
     is_last_segment: bool = False,
     lead_pad: float = 0.30,
-    tail_pad: float = 0.40,
-    min_trim_threshold: float = 0.45,
+    tail_pad: float = 1.50,
+    min_trim_threshold: float = 0.80,
     min_clip_duration: float = 2.5
 ) -> Tuple[float, float]:
     """
-    Computes tight Shorts-paced trim window [trim_start, trim_end] around actual speech,
-    removing excessive dead-air silence before/after dialogue while preserving natural breathing and reaction beats.
+    Computes safe Shorts-paced trim window [trim_start, trim_end] around actual speech,
+    removing ONLY excessive dead-air silence (>2.3s after speech) while strictly preserving
+    at least 1.5s (1.8s on final segment) of post-dialogue visual reaction and payoff breathing room.
     """
     if seg_duration <= min_clip_duration or last_speech_end <= first_speech_start:
         return (0.0, round(seg_duration, 3))
 
-    effective_tail = 0.80 if is_last_segment else tail_pad
+    effective_tail = max(tail_pad, 1.80) if is_last_segment else tail_pad
     trim_start = max(0.0, first_speech_start - lead_pad)
     if trim_start < min_trim_threshold:
         trim_start = 0.0
@@ -556,7 +681,7 @@ def extract_subtitle_cues_with_stt(
                             if words:
                                 # Preserve exact Whisper word-level timestamps while refining only typo words
                                 refined_tokens = refine_stt_tokens_with_script(words, expected_dialogue_text)
-                                timed_chunks = split_word_tokens_smart(refined_tokens, max_len=16)
+                                timed_chunks = split_word_tokens_smart(refined_tokens, max_len=18)
                                 for tc in timed_chunks:
                                     p_start = tc["start"]
                                     p_end = tc["end"]
@@ -838,7 +963,7 @@ def _resolve_playback_speed(
     playback_speed: Optional[float],
     config: Dict[str, Any],
 ) -> float:
-    """Resolve safe playback speed in [0.5, 2.0] (1.0 = normal, 1.2 = snappy Shorts 1.2x)."""
+    """Resolve safe playback speed in [0.5, 2.0] (default 1.1x snappy Shorts pacing)."""
     val = playback_speed
     if val is None:
         settings_path = Path(project_dir) / "provider_settings.json"
@@ -848,13 +973,13 @@ def _resolve_playback_speed(
             except Exception:
                 val = None
     if val is None:
-        val = config.get("video", {}).get("playback_speed", 1.0)
+        val = config.get("video", {}).get("playback_speed", 1.1)
     try:
         speed = float(val)
     except (TypeError, ValueError):
-        speed = 1.0
+        speed = 1.1
     if not (0.5 <= speed <= 2.0):
-        speed = 1.0
+        speed = 1.1
     return round(speed, 3)
 
 
@@ -881,10 +1006,14 @@ def generate_episode_qa_report(
     dialogue_failures: List[Dict[str, Any]] = []
     for item in dialogue_review or []:
         sim = float(item.get("similarity", 1.0))
-        if item.get("needs_review") or item.get("end_cut_risk") or sim < 0.85:
+        tail_sim = float(item.get("tail_similarity", 1.0))
+        speech_completed = bool(item.get("speech_completed", True))
+        if (not speech_completed) or item.get("needs_review") or sim < 0.85:
             dialogue_failures.append({
                 "segment_id": item.get("segment_id"),
                 "similarity": sim,
+                "tail_similarity": tail_sim,
+                "speech_completed": speech_completed,
                 "end_cut_risk": bool(item.get("end_cut_risk")),
                 "needs_review": bool(item.get("needs_review")),
                 "expected": item.get("expected", ""),
@@ -1073,8 +1202,11 @@ def build_final_cut(
             t_start, t_end = compute_smart_trim_window(orig_dur, f_start, l_end, is_last_segment=is_last)
             shots_list = seg.get("shots") or []
             # Protect intentional silent intro action shots (e.g. character entrance / master wide shot) from being trimmed away
-            if shots_list and not shots_list[0].get("lines"):
+            if shots_list and not _shot_has_spoken_dialogue(shots_list[0]):
                 t_start = 0.0
+            # Protect intentional silent outro reaction/payoff shots (e.g. stunned gasp, smirk, reveal beat) from being cut off
+            if shots_list and not _shot_has_spoken_dialogue(shots_list[-1]):
+                t_end = orig_dur
             if t_start > 0.0 or t_end < (orig_dur - 0.05):
                 trimmed_out = trimmed_dir / f"{seg_id}_trimmed.mp4"
                 trim_cmd = [
@@ -1130,11 +1262,10 @@ def build_final_cut(
             c["start"] = round(c["start"] / speed, 3)
             c["end"] = round(max(c["start"] + 0.1, c["end"] / speed), 3)
 
-    # Write accurate SRT file matching cues
+    # Write accurate SRT file matching burned-in cues (consistent clean text without partial speaker prefixes)
     srt_lines = []
     for c in cues:
-        sp_name = c.get("speaker_name", "")
-        txt = f"{sp_name}: {c['text']}" if sp_name else c["text"]
+        txt = c["text"]
         srt_lines.append(f"{c['index']}\n{format_srt_time(c['start'])} --> {format_srt_time(c['end'])}\n{txt}\n")
     srt_path.write_text("\n".join(srt_lines), encoding="utf-8")
 

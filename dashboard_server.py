@@ -11,6 +11,7 @@ import sys
 import json
 import time
 import base64
+import queue
 import subprocess
 import threading
 import tempfile
@@ -86,6 +87,7 @@ from pipeline.series_engine import (
 from pipeline.series_memory import sync_series_bible_to_production_bible
 from pipeline.series_review import summarize_series_health
 from pipeline.common import validate_json
+from pipeline.acp_manager import AcpManager
 
 PORT = 8899
 BASE_DIR = Path(__file__).resolve().parent
@@ -96,6 +98,26 @@ ensure_dir(BRIDGE_DIR)
 
 BRIDGE_LOCK = threading.Lock()
 BRIDGE_REQUESTS = {}
+
+# ACP (Agent Client Protocol) SSE clients & singleton manager
+ACP_SSE_LOCK = threading.Lock()
+ACP_SSE_CLIENTS = set()
+
+
+def acp_broadcast(event_name, data):
+    payload = f"event: {event_name}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
+    with ACP_SSE_LOCK:
+        dead = []
+        for q in ACP_SSE_CLIENTS:
+            try:
+                q.put_nowait(payload)
+            except Exception:
+                dead.append(q)
+        for q in dead:
+            ACP_SSE_CLIENTS.discard(q)
+
+
+ACP_MANAGER = AcpManager(BASE_DIR, OUTPUTS_DIR, acp_broadcast)
 
 # Global in-memory job queue for serial generation
 JOB_STATUS = {
@@ -269,6 +291,40 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 "request": target_req,
                 "inbox": inbox_data,
             })
+            return
+        elif path == "/api/acp/state":
+            self.send_json_response(ACP_MANAGER.get_state())
+            return
+        elif path == "/api/acp/events":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "keep-alive")
+            self.send_header("X-Accel-Buffering", "no")
+            self.end_headers()
+
+            client_q = queue.Queue(maxsize=256)
+            with ACP_SSE_LOCK:
+                ACP_SSE_CLIENTS.add(client_q)
+            try:
+                init_payload = (
+                    f"event: acp-state\ndata: {json.dumps(ACP_MANAGER.get_state(), ensure_ascii=False)}\n\n"
+                ).encode("utf-8")
+                self.wfile.write(init_payload)
+                self.wfile.flush()
+                while True:
+                    try:
+                        chunk = client_q.get(timeout=20)
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                    except queue.Empty:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+            finally:
+                with ACP_SSE_LOCK:
+                    ACP_SSE_CLIENTS.discard(client_q)
             return
 
         return super().do_GET()
@@ -819,6 +875,47 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 self.send_json_response({"success": False, "error": str(exc)}, status=400)
             return
 
+        # ── ACP (Agent Client Protocol) Endpoints ─────────────────────────
+        elif path == "/api/acp/connect":
+            res = ACP_MANAGER.connect(body.get("providerId"))
+            self.send_json_response(res, status=200 if res.get("ok") else 500)
+            return
+        elif path == "/api/acp/disconnect":
+            self.send_json_response(ACP_MANAGER.disconnect())
+            return
+        elif path == "/api/acp/login":
+            res = ACP_MANAGER.login(body.get("providerId"), force_switch=bool(body.get("forceSwitch")))
+            self.send_json_response(res, status=200 if res.get("ok") else 500)
+            return
+        elif path == "/api/acp/logout":
+            res = ACP_MANAGER.logout(body.get("providerId"))
+            self.send_json_response(res, status=200 if res.get("ok") else 500)
+            return
+        elif path == "/api/acp/model":
+            res = ACP_MANAGER.set_model(str(body.get("modelId") or ""))
+            self.send_json_response(res, status=200 if res.get("ok") else 400)
+            return
+        elif path == "/api/acp/prompt":
+            res = ACP_MANAGER.send_prompt(body.get("text"), body.get("context"))
+            self.send_json_response(res, status=200 if res.get("ok") else 400)
+            return
+        elif path == "/api/acp/cancel":
+            self.send_json_response(ACP_MANAGER.cancel_prompt())
+            return
+        elif path == "/api/acp/reset":
+            self.send_json_response(ACP_MANAGER.reset_session())
+            return
+        elif path == "/api/acp/target":
+            res = ACP_MANAGER.set_target(body.get("project"), body.get("episode"))
+            self.send_json_response(res, status=200 if res.get("ok") else 409)
+            return
+        elif path == "/api/acp/auto-approve":
+            self.send_json_response(ACP_MANAGER.set_auto_approve(body.get("autoApprove")))
+            return
+        elif path == "/api/acp/permission":
+            self.send_json_response(ACP_MANAGER.resolve_permission(str(body.get("permissionId") or ""), body.get("optionId")))
+            return
+
         self.send_json_response({"error": "Not Found"}, status=404)
 
     def default_serializer(self, obj):
@@ -845,6 +942,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         hf_video = [
             {"id": "seedance_2_0_mini", "name": "Seedance 2.0 Mini", "badge": "기본 / 4~15초 가성비", "credits": "5 credits", "tier": "budget", "provider": "higgsfield"},
             {"id": "seedance_2_0", "name": "Seedance 2.0", "badge": "고화질 / 4~15초", "credits": "요금 확인 필요", "tier": "flagship", "provider": "higgsfield"},
+            {"id": "magi_2", "name": "MAGI-2 (마기 2)", "badge": "1080p · 오디오/레퍼런스 지원", "credits": "2.5 credits/초 (5초 12.5)", "tier": "flagship", "provider": "higgsfield"},
             {"id": "wan3_0", "name": "Wan 3.0", "badge": "오디오 지원", "credits": "요금 확인 필요", "tier": "standard", "provider": "higgsfield"},
             {"id": "seedance_2_5", "name": "Seedance 2.5", "badge": "얼굴 고정 최강 (Omni Ref)", "credits": "10 credits", "tier": "flagship", "provider": "higgsfield"},
             {"id": "wan2_6", "name": "Wan 2.6 Video", "badge": "저크레딧 가성비", "credits": "8 credits", "tier": "budget", "provider": "higgsfield"},
@@ -856,6 +954,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             {"id": "minimax_h3", "name": "MiniMax H3 (Hailuo)", "badge": "인물 감정 특화", "credits": "10 credits", "tier": "flagship", "provider": "higgsfield"},
         ]
         hf_image = [
+            {"id": "nano_banana_3", "name": "Nano Banana 3 (나노바나나 3)", "badge": "최신 플래그십 · 멀티 레퍼런스", "credits": "1.25 credits (1K) / 1.75 (2K)", "tier": "flagship", "provider": "higgsfield"},
             {"id": "nano_banana_2_1", "name": "Nano Banana 2.1", "badge": "현재 기본 / 멀티 레퍼런스", "credits": "2 credits", "tier": "standard", "provider": "higgsfield"},
             {"id": "nano_banana_pro", "name": "Nano Banana Pro", "badge": "고화질 디테일 극대화", "credits": "4 credits", "tier": "flagship", "provider": "higgsfield"},
             {"id": "nano_banana_2_lite", "name": "Nano Banana 2 Lite", "badge": "최저가 프리뷰", "credits": "1 credit", "tier": "budget", "provider": "higgsfield"},
@@ -1766,6 +1865,7 @@ def run_server():
         httpd.serve_forever()
     except KeyboardInterrupt:
         print("\nShutting down dashboard server...")
+        ACP_MANAGER.disconnect()
         httpd.server_close()
 
 if __name__ == '__main__':
