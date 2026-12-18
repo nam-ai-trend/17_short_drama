@@ -2294,7 +2294,25 @@
 
     function updateDurationBadge(val) {
       const b = document.getElementById("targetDurationBadge");
-      if (["30", "60", "90", "120"].includes(val)) b.innerText = `약 ${val}초`;
+      const num = parseInt(val, 10);
+      if (b && !isNaN(num) && num > 0) b.innerText = `약 ${num}초`;
+    }
+
+    function syncTargetDurationUI(duration) {
+      const num = parseInt(duration, 10);
+      if (isNaN(num) || num <= 0) return;
+      const sel = document.getElementById("targetDurationSelect");
+      if (sel) {
+        const strVal = String(num);
+        if (!Array.from(sel.options).some(o => o.value === strVal)) {
+          const opt = document.createElement("option");
+          opt.value = strVal;
+          opt.textContent = `⏱️ ${num}초 (프로젝트 설정)`;
+          sel.appendChild(opt);
+        }
+        sel.value = strVal;
+      }
+      updateDurationBadge(num);
     }
 
     async function saveScreenplay() {
@@ -3534,6 +3552,7 @@
           ? `에피소드 대본 편집기 (${currentEpisode} · Fountain)`
           : "대본 편집기 (Screenplay .fountain / .txt)";
       }
+      syncTargetDurationUI((projectData.project_meta || {}).target_duration);
       if (!seriesOn) return;
 
       const meta = projectData.project_meta || {};

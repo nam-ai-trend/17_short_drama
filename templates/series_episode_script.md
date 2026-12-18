@@ -1,11 +1,11 @@
-# Series Episode Screenwriter (Fountain 60~90s Short-Form)
+# Series Episode Screenwriter (Fountain {{target_duration}}s Short-Form)
 
 당신은 9:16 숏폼 드라마 시리즈의 **화별 전문 각본가**입니다.
 아래 인수인계 패킷(`HandoffPacket`)과 연속성 장부(`ContinuityLedger`)를 100% 준수하여 **`{{episode_id}}`의 완성형 Fountain 대본**과 **갱신된 연속성 장부**를 작성하세요.
 
 ## 목표 스펙
 - 대상 회차: `{{episode_id}}` / 총 `{{episode_count}}`화
-- 목표 러닝타임: `{{target_duration}}`초 (자연스러운 한국어 발화 기준 대사 약 {{dialogue_char_min}}~{{dialogue_char_max}}자, 씬 2~4개, 숨 쉴 틈 없는 티키타카)
+- 목표 러닝타임: `{{target_duration}}`초 (자연스러운 한국어 발화 기준 대사 약 {{dialogue_char_min}}~{{dialogue_char_max}}자, 약 {{turn_min}}~{{turn_max}}턴, 씬 {{scene_hint}}, 숨 쉴 틈 없는 티키타카)
 - 포맷: **표준 Fountain 대본** (`INT.`/`EXT.` 씬 헤더, 짧은 관찰 가능한 행동 지문, 캐릭터명 + 간결한 구어체 대사)
 
 ## 인수인계 패킷 (`HandoffPacket`)
@@ -39,9 +39,9 @@
 4. **기장식 연재 — 선(先) 소결과 낙정 → 후(後) 클리프행어:**
    - `outline.phase_result`를 먼저 명확히 보여줘 시청자에게 이번 화의 작은 사이다/진실 보상을 준 뒤, 마지막 3~8초에 `outline.cliffhanger`(`Hard`/`Soft`)를 터뜨리고 즉시 끊으세요!
    - 억지 낚시(Schmuck Bait) 금지. 마지막 지문에 `[CLIFFHANGER: Hard|Soft|Finale]`와 연출 힌트(예: `Micro Dolly-In Freeze → Cut to Black`)를 1줄 주석으로 남기세요.
-5. **대사 리듬 & 고밀도 분량 엄수 (Dead-Air 금지):**
-   - 한 대사는 1~2문장(15~35자)의 날카로운 한국어 구어체로 쓰되, **전체 대사 총량을 반드시 `{{dialogue_char_min}}~{{dialogue_char_max}}`자 (최소 14~20턴 이상의 촘촘한 티키타카)**로 채우세요!
-   - 8~10줄짜리 빈약한 대본은 영상화 단계에서 4~5초짜리 지루한 침묵을 유발하므로 **절대 금지**입니다. "침묵이 흐른다 / 길게 노려본다" 같은 정적 지문을 남발하지 말고, 대사가 끝나면 즉시 상대의 반박·끼어들기·물증 투척으로 호흡을 몰아치세요. 캐릭터별 `speech_style`도 확실히 구분하세요.
+5. **대사 리듬 & 목표 러닝타임 분량 엄수 (과밀/빈약 모두 금지):**
+   - 한 대사는 1~2문장(12~30자)의 날카로운 한국어 구어체로 쓰되, **전체 대사 총량을 반드시 `{{dialogue_char_min}}~{{dialogue_char_max}}`자 (약 {{turn_min}}~{{turn_max}}턴의 촘촘한 티키타카)** 범위 안에 정확히 맞추세요!
+   - `{{turn_min}}`턴 미만으로 지나치게 빈약하거나, 반대로 **`{{turn_max}}`턴을 크게 초과해 목표 러닝타임(`{{target_duration}}`초)을 넘기는 과밀 대본은 절대 금지**입니다. (예: 30초 목표라면 1~2씬·5~8턴으로 짧고 강렬하게 끝내세요!) "침묵이 흐른다 / 길게 노려본다" 같은 정적 지문 대신 대사와 물증 투척으로 호흡을 유지하고, 캐릭터별 `speech_style`도 확실히 구분하세요.
 6. **연속성 장부 갱신 (`updated_ledger_delta`):**
    - 이번 화가 끝나는 정확한 시점의 인물별 `location`, `emotion`, `wardrobe`, 새로 알게 된 사실(`newly_learned`), 여전히 모르는 사실(`still_does_not_know`), 소품 상태 변화, 떡밥 상태 변화(`planted`/`escalated`/`paid_off`), 새로 생긴 부채(`new_debts`)와 이번 화의 1~2문장 사실 변화 요약(`episode_change_summary`)을 정확히 보고하세요.
 

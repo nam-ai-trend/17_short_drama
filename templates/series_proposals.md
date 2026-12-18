@@ -6,7 +6,7 @@
 ## 프로젝트 설정
 - 프로젝트명: `{{project_name}}`
 - 총 화수: `{{episode_count}}`화 (`EP001` ~ `{{last_episode_id}}`)
-- 편당 목표 러닝타임: `{{target_duration}}`초 (60~90초 숏폼 압축 리듬)
+- 편당 목표 러닝타임: `{{target_duration}}`초 (`{{target_duration}}`초 숏폼 압축 리듬 — 목표 길이에 맞춰 회차당 사건 수를 조절하세요)
 - 진입 모드: `{{entry_mode}}` (`ideation`: 아이디어/레퍼런스 발상 | `manuscript_split`: 기존 원고 분석 및 {{episode_count}}화 분할)
 - 장르 프리셋: `{{genre_preset}}`
 - 비주얼 세계관 유형 (`visual_style`): `{{visual_style_label}}` (`{{visual_style}}`)

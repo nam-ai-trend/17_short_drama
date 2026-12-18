@@ -634,10 +634,25 @@ def _strip_fountain_fences(text: str) -> str:
 
 
 def _dialogue_char_budget(target_duration: int) -> tuple[int, int]:
-    # Korean fast short-drama speaking pace (~3.5 - 5.2 chars/sec, preventing sparse dead-air scripts)
-    low = max(90, int(target_duration * 3.5))
-    high = max(low + 50, int(target_duration * 5.2))
+    # Korean short-drama speaking pace (~3.2 - 4.8 chars/sec, scaled strictly to target_duration)
+    low = max(60, int(target_duration * 3.2))
+    high = max(low + 35, int(target_duration * 4.8))
     return low, high
+
+
+def _dialogue_turn_budget(target_duration: int) -> tuple[int, int]:
+    # Proportional dialogue turn count (~1 turn per 4-6s) so 30s scripts stay ~5-8 turns instead of bloated 14-20 turns
+    t_min = max(4, int(round(target_duration / 5.5)))
+    t_max = max(t_min + 2, int(round(target_duration / 3.8)))
+    return t_min, t_max
+
+
+def _scene_count_hint(target_duration: int) -> str:
+    if target_duration <= 40:
+        return "1~2개"
+    if target_duration <= 65:
+        return "2~3개"
+    return "2~4개"
 
 
 def _run_llm_local_review(
@@ -690,6 +705,8 @@ def draft_episode(
     target_duration = int(series_bible.get("target_duration") or 75)
     ep_count = int(series_bible.get("episode_count") or len(series_bible.get("episode_outlines") or []))
     d_min, d_max = _dialogue_char_budget(target_duration)
+    t_min, t_max = _dialogue_turn_budget(target_duration)
+    scene_hint = _scene_count_hint(target_duration)
 
     existing_sp_path = resolve_episode_screenplay_path(pdir, ep_id)
     existing_draft = existing_sp_path.read_text(encoding="utf-8", errors="ignore") if existing_sp_path else ""
@@ -703,6 +720,9 @@ def draft_episode(
                 "target_duration": target_duration,
                 "dialogue_char_min": d_min,
                 "dialogue_char_max": d_max,
+                "turn_min": t_min,
+                "turn_max": t_max,
+                "scene_hint": scene_hint,
                 "handoff_packet": handoff,
                 "rewrite_instructions": rewrite_instructions or "",
                 "previous_draft": prev_draft,
