@@ -45,17 +45,36 @@ flowchart LR
 
 ## 🛠️ 사전 준비물 (Prerequisites)
 
-macOS (Apple Silicon 기준) 환경에서 아래 도구들이 설치되어 있어야 합니다.
+macOS (Apple Silicon / Intel) 기준이며, **필수 도구**와 **선택 엔진/에이전트**로 나뉩니다.
 
+### 1) 필수 도구
 | 도구 | 용도 | 설치 / 확인 |
 | :--- | :--- | :--- |
-| **Python 3.9+** | 파이프라인 및 대시보드 서버 | `python3 --version` (`pillow`, `numpy`, `pyyaml`, `jsonschema`) |
-| **FFmpeg / FFprobe** | 24fps 결합, 트림, 1.1배속, 자막 오버레이 | `brew install ffmpeg` (`/opt/homebrew/bin/ffmpeg`) |
-| **OpenAI Whisper CLI** | 단어 단위 한국어 STT 타임스탬프 추출 | `brew install openai-whisper` (`/opt/homebrew/bin/whisper`) |
-| **Higgsfield CLI (`hf`)** | 이미지(`nano_banana_*`) · 비디오(`seedance_2_0_*`) 생성 | `npm install -g @higgsfield/cli && higgsfield auth login` |
-| **Antigravity CLI (`agy`)** | 대본/바이블/브레이크다운 생성 & 웹 ACP 채팅 | `~/.gemini/bin/agy` 로그인 완료 상태 |
-| **Google Flow CLI** *(선택)* | `flow` 엔진 사용 시 (`flow:nano-3`, `omni-1.2-flash`) | `flow auth list` 로그인 완료 상태 |
-| **yt-dlp** *(선택)* | 레퍼런스 쇼츠 URL 제목·자막 자동 수집 | `brew install yt-dlp` |
+| **Homebrew** | macOS 패키지 관리자 | [brew.sh](https://brew.sh) (`brew --version`) |
+| **Python 3.9+** | 파이프라인 및 대시보드 백엔드 서버 | `python3 --version` |
+| **Node.js 18+ (npm / npx)** | Higgsfield CLI 설치 및 ACP 에이전트 어댑터 실행 | `brew install node` (`node -v`) |
+| **FFmpeg / FFprobe** | 24fps 결합, 트림, 1.1배속, 자막 오버레이 | `brew install ffmpeg` |
+| **OpenAI Whisper CLI** | 단어 단위 한국어 STT 타임스탬프 추출 (Stage 6 자막) | `brew install openai-whisper` |
+| **yt-dlp** *(권장)* | 레퍼런스 쇼츠 URL 제목·자막 자동 수집 | `brew install yt-dlp` |
+| **pnpm** *(선택)* | `pnpm dev` / `stop` / `restart` 단축 스크립트 실행 | `npm i -g pnpm` *(없으면 `python3 dashboard_server.py` 사용)* |
+
+### 2) AI 생성 엔진 (최소 1개 이상 필수)
+| 엔진 | 역할 | 설치 / 로그인 |
+| :--- | :--- | :--- |
+| **Higgsfield CLI (`hf`)** *(기본)* | 이미지(`nano_banana_*` 등) · 비디오(`seedance_2_0_*` 등) 생성 | `npm install -g @higgsfield/cli` → `higgsfield auth login` |
+| **Google Flow CLI (`flow` / `gflow`)** *(선택)* | `flow:nano-3`, `flow:omni-1.2-flash` 생성 (멀티 프로필 폴백 지원) | Flow CLI 설치 후 `flow auth login` (`flow auth list`로 확인) |
+| **cut-mark** *(선택)* | Flow 생성 영상·이미지의 우측 하단 워터마크 자동 제거 | `~/.gemini/config/skills/cut-mark/scripts/remove_watermark.py` 존재 시 자동 실행 *(없으면 건너뜀)* |
+
+### 3) AI 에이전트 CLI (대본·바이블 생성 & 웹 ACP 채팅, 최소 1개 권장)
+> 웹 ACP 채팅(`pipeline/acp_manager.py`)은 보안을 위해 **API 키 환경변수를 제거하고 구독 OAuth 세션만 사용**합니다.
+
+| 에이전트 | 용도 | 설치 / 로그인 |
+| :--- | :--- | :--- |
+| **Antigravity CLI (`agy`)** *(기본)* | 파이프라인 브릿지(대본/바이블/브레이크다운) + Gemini ACP 채팅 | `brew install --cask antigravity-cli` *(또는 Antigravity IDE 설치)* → `agy login` |
+| **Claude Code (`claude`)** *(선택)* | 웹 ACP 채팅에서 Claude 사용 | `npm i -g @anthropic-ai/claude-code && claude login` *(어댑터 `npx -y @agentclientprotocol/claude-agent-acp` 자동 실행)* |
+| **OpenAI Codex (`codex`)** *(선택)* | 웹 ACP 채팅에서 Codex 사용 | `npm i -g @openai/codex && codex login` *(어댑터 `npx -y @agentclientprotocol/codex-acp` 자동 실행)* |
+
+> *(대안)* CLI 없이 OpenAI API만 쓰고 싶다면 `.env`에 `OPENAI_API_KEY`를 입력해 대본·바이블 폴백으로 사용할 수 있습니다.
 
 ---
 
@@ -75,16 +94,43 @@ pip install -r requirements.txt
 
 ### 2. 외부 CLI 도구 설치 (macOS Homebrew 기준)
 ```bash
-# 1) FFmpeg, Whisper, yt-dlp
-brew install ffmpeg openai-whisper yt-dlp
+# 1) Node.js, FFmpeg, Whisper, yt-dlp
+brew install node ffmpeg openai-whisper yt-dlp
 
-# 2) Higgsfield CLI 설치 및 로그인
+# 2) (선택) pnpm 단축 명령어용
+npm install -g pnpm
+
+# 3) Higgsfield CLI 설치 및 로그인 (이미지/비디오 생성)
 npm install -g @higgsfield/cli
 higgsfield auth login
 
-# 3) Antigravity CLI (agy) 확인
+# 4) AI 에이전트 CLI 설치 및 로그인 (사용할 것만 선택)
+#    - Antigravity (기본 / 대본·바이블 브릿지 & Gemini ACP)
+brew install --cask antigravity-cli
+agy login
+
+#    - (선택) Claude Code ACP
+npm install -g @anthropic-ai/claude-code
+claude login
+
+#    - (선택) OpenAI Codex ACP
+npm install -g @openai/codex
+codex login
+
+# 5) (선택) Google Flow 엔진 사용 시
+flow auth login
+flow auth list
+```
+
+### 2-1. 설치 확인 (복사해서 한 번에 점검)
+```bash
+python3 --version
+node -v
+which ffmpeg && which whisper
+higgsfield --version
 agy --version
 ```
+- Python 패키지(`requirements.txt`): `Pillow>=10.0.0`, `numpy>=1.24.0`, `PyYAML>=6.0`, `jsonschema>=4.17.0` (1단계 `pip install -r requirements.txt`로 자동 설치됩니다.)
 
 ### 3. 환경 변수 & 설정 파일 확인
 ```bash
@@ -161,6 +207,20 @@ print(build_final_cut('outputs/프로젝트명', 'EP001', burn_subtitles=True, t
   - **SRT 화자명 일관성**: 영상 번인 자막과 동일하게 깔끔한 대사 텍스트만 출력.
 - **리액션 샷 보호 스마트 트림**: `lead_pad=0.30s`, `tail_pad=1.50s` (마지막 씬 `1.80s`), `min_trim_threshold=0.80s`로 정상 리액션 여운을 보존하며, `_shot_has_spoken_dialogue()`로 **의도된 무대사 인트로·아웃트로 샷은 원본 끝까지 100% 보호**.
 - **기본 1.1배속 & 자동 QA**: 피치 유지 `atempo=1.1` + 자막 타임코드 자동 보정 + `qa_report.json` & `continuity_grid.jpg` 생성.
+
+---
+
+## 🎨 지원 모델 목록
+
+### Higgsfield 엔진 (`provider: "higgsfield"`)
+- **비디오 모델 (12종):** `seedance_2_0_mini` *(기본, 4~15초)*, `seedance_2_0`, `seedance_2_5`, `magi_2`, `wan3_0`, `wan2_6`, `kling_4_0_flash`, `kling4_0`, `veo3_1_lite`, `veo3_1`, `grok_video_v15_lite`, `minimax_h3`
+- **이미지 모델 (11종):** `nano_banana_2_1` *(기본)*, `nano_banana_3` *(최신 플래그십)*, `nano_banana_pro`, `nano_banana_2_lite`, `nano_banana_flash`, `seedream_5_0_flash`, `seedream_v5_lite`, `seedream_5_5`, `flux_3_image`, `gpt_image_2_6`, `text2image_soul_v2`
+
+### Google Flow 엔진 (`provider: "flow"`)
+- **비디오 모델 (1종):** `flow:omni-1.2-flash` *(3~15초 1초 단위, R2V 최대 7장, 360p/720p)*
+- **이미지 모델 (5종):** `flow:nano-3` *(기본, 최대 14장 레퍼런스)*, `flow:nano-2.1` *(최대 10장)*, `flow:nano-pro` *(최대 10장)*, `flow:nano2-lite` *(최대 3장)*, `flow:imagen4` *(최대 3장)*
+
+*(모델별 크레딧·배지 정보는 대시보드 상단 모델 선택 드롭다운에서 실시간 확인할 수 있습니다.)*
 
 ---
 
