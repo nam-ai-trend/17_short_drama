@@ -14,7 +14,9 @@ workspace/
 
 # Internal Planning, Docs, Tests & Dev Caches (excluded from public repo)
 PLAN.md
+PLAN_*.md
 PRD.md
+PRD_*.md
 handover.md
 checklist.md
 GLOSSARY.md
